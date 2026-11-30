@@ -4,11 +4,11 @@ import type { KennyState, Pose2D, SavedMap, Waypoint } from '../types';
 interface HomeScreenProps {
   map: SavedMap | null;
   state: KennyState | null;
+  internetOnline: boolean;
+  kennyOnline: boolean;
   draftPin: Pose2D | null;
   pinLabel: string;
   sending: boolean;
-  tripsCount: number;
-  totalDistanceKm: number;
   onPlacePin: (pose: Pose2D) => void;
   onClearPin: () => void;
   onPinLabelChange: (label: string) => void;
@@ -21,24 +21,14 @@ interface HomeScreenProps {
   onResync: () => void;
 }
 
-function formatRelativeTime(iso: string): string {
-  const diffMs = Date.now() - new Date(iso).getTime();
-  const mins = Math.max(0, Math.floor(diffMs / 60000));
-  if (mins < 1) return 'Just now';
-  if (mins < 60) return `${mins}m ago`;
-  const hrs = Math.floor(mins / 60);
-  if (hrs < 24) return `${hrs}h ago`;
-  return `${Math.floor(hrs / 24)}d ago`;
-}
-
 export function HomeScreen({
   map,
   state,
+  internetOnline,
+  kennyOnline,
   draftPin,
   pinLabel,
   sending,
-  tripsCount,
-  totalDistanceKm,
   onPlacePin,
   onClearPin,
   onPinLabelChange,
@@ -134,68 +124,30 @@ export function HomeScreen({
     ? `En route • ${state?.remainingMeters.toFixed(1) ?? '0.0'}m`
     : `Pose: x=${robotPose.x.toFixed(1)}m, y=${robotPose.y.toFixed(1)}m (${headingDeg}°)`;
 
-  // Build activity items from live syncLog + friendly defaults
-  const activityItems =
-    state?.syncLog && state.syncLog.length > 0
-      ? state.syncLog.slice(0, 4).map((entry) => ({
-          id: entry.id,
-          title: entry.title,
-          subtitle: entry.detail,
-          time: formatRelativeTime(entry.timestamp),
-          icon:
-            entry.direction === 'outbound'
-              ? 'location_on'
-              : entry.direction === 'robot'
-                ? 'dock'
-                : 'tune',
-          badgeBg:
-            entry.direction === 'outbound'
-              ? 'bg-primary-fixed/50 text-primary'
-              : entry.direction === 'robot'
-                ? 'bg-surface-container text-on-surface-variant'
-                : 'bg-surface-container-high text-on-surface',
-        }))
-      : [
-          {
-            id: 'default-1',
-            title: 'Kitchen',
-            subtitle: 'Summon completed',
-            time: '12m ago',
-            icon: 'location_on',
-            badgeBg: 'bg-primary-fixed/50 text-primary',
-          },
-          {
-            id: 'default-2',
-            title: 'Base Dock',
-            subtitle: 'Inductive charging ready',
-            time: '1h ago',
-            icon: 'dock',
-            badgeBg: 'bg-surface-container text-on-surface-variant',
-          },
-          {
-            id: 'default-3',
-            title: 'Calibrated',
-            subtitle: '2D LiDAR 5cm grid locked',
-            time: '3h ago',
-            icon: 'tune',
-            badgeBg: 'bg-surface-container-high text-on-surface',
-          },
-        ];
-
   return (
     <div className="flex flex-col w-full max-w-md mx-auto px-margin space-y-4">
       {/* Interactive Map Canvas Card */}
       <div className="relative w-full rounded-2xl bg-surface-container-lowest p-4 shadow-kh-card border border-slate-200/70 overflow-hidden">
         {/* Map Top HUD Bar */}
         <div className="flex items-center justify-between gap-2 mb-2.5 z-10 relative">
-          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-primary-fixed/60 text-on-primary-fixed shadow-sm shrink-0">
+          <span
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full shadow-sm shrink-0 ${
+              kennyOnline
+                ? 'bg-primary-fixed/60 text-on-primary-fixed'
+                : 'bg-error-container text-on-error-container'
+            }`}
+          >
             <span
               className={`w-2 h-2 rounded-full ${
-                state?.robotConnected ? 'bg-primary-container animate-pulse' : 'bg-secondary-container'
+                kennyOnline ? 'bg-primary-container animate-pulse' : 'bg-error'
               }`}
             />
             <span className="text-[10px] tracking-wide uppercase font-bold">
-              {state?.robotConnected ? 'Kenny Live • Room Map' : 'Room Map • Sync Ready'}
+              {kennyOnline
+                ? 'KENNY Online • Room Map'
+                : !internetOnline
+                  ? 'Offline • No Internet'
+                  : 'KENNY Offline'}
             </span>
           </span>
           <div className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-surface-container text-on-surface-variant text-[11px] shadow-sm min-w-0">
@@ -779,102 +731,6 @@ export function HomeScreen({
           </span>
           <span>Send to Dock</span>
         </button>
-      </div>
-
-      {/* Telemetry & Hardware Spec Grid */}
-      <div className="flex flex-col space-y-2">
-        <div className="flex items-center justify-between px-1">
-          <h2 className="text-[20px] leading-[28px] font-bold text-on-surface">
-            Hardware &amp; Localization
-          </h2>
-          <span className="text-[11px] text-primary font-bold uppercase tracking-wider">
-            v2.4 Firmware
-          </span>
-        </div>
-
-        <div className="grid grid-cols-2 gap-2.5">
-          <div className="p-4 rounded-2xl bg-surface-container-lowest shadow-kh-card border border-slate-200/60 flex items-center justify-between">
-            <div className="flex flex-col">
-              <span className="text-[11px] uppercase tracking-wider text-on-surface-variant font-bold">
-                Hardware
-              </span>
-              <span className="text-[16px] text-on-surface font-extrabold mt-0.5">Mark IV</span>
-            </div>
-            <div className="w-10 h-10 rounded-full bg-surface-container-low flex items-center justify-center text-primary shrink-0">
-              <span className="material-symbols-outlined text-[20px]">smart_toy</span>
-            </div>
-          </div>
-
-          <div className="p-4 rounded-2xl bg-surface-container-lowest shadow-kh-card border border-slate-200/60 flex items-center justify-between">
-            <div className="flex flex-col">
-              <span className="text-[11px] uppercase tracking-wider text-on-surface-variant font-bold">
-                Engine
-              </span>
-              <span className="text-[16px] text-on-surface font-extrabold mt-0.5">SLAM v2.4</span>
-            </div>
-            <div className="w-10 h-10 rounded-full bg-surface-container-low flex items-center justify-center text-secondary shrink-0">
-              <span className="material-symbols-outlined text-[20px]">explore</span>
-            </div>
-          </div>
-
-          <div className="p-4 rounded-2xl bg-surface-container-lowest shadow-kh-card border border-slate-200/60 flex items-center justify-between">
-            <div className="flex flex-col">
-              <span className="text-[11px] uppercase tracking-wider text-on-surface-variant font-bold">
-                Trips
-              </span>
-              <span className="text-[20px] text-on-surface font-extrabold mt-0.5 tabular-nums">
-                {tripsCount}
-              </span>
-            </div>
-            <div className="w-10 h-10 rounded-full bg-surface-container-low flex items-center justify-center text-primary shrink-0">
-              <span className="material-symbols-outlined text-[20px]">navigation</span>
-            </div>
-          </div>
-
-          <div className="p-4 rounded-2xl bg-surface-container-lowest shadow-kh-card border border-slate-200/60 flex items-center justify-between">
-            <div className="flex flex-col">
-              <span className="text-[11px] uppercase tracking-wider text-on-surface-variant font-bold">
-                Distance
-              </span>
-              <span className="text-[20px] text-on-surface font-extrabold mt-0.5 tabular-nums">
-                {totalDistanceKm.toFixed(1)}{' '}
-                <span className="text-[14px] font-semibold text-on-surface-variant">km</span>
-              </span>
-            </div>
-            <div className="w-10 h-10 rounded-full bg-surface-container-low flex items-center justify-center text-primary-container shrink-0">
-              <span className="material-symbols-outlined text-[20px]">route</span>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* Robot Activity Log / Historical Timeline */}
-      <div className="flex flex-col space-y-2 pt-1">
-        <div className="flex items-center justify-between px-1">
-          <h2 className="text-[20px] leading-[28px] font-bold text-on-surface">Recent Activity</h2>
-          <span className="text-[11px] font-semibold text-on-surface-variant">Past 24 Hours</span>
-        </div>
-
-        <div className="rounded-2xl bg-surface-container-lowest p-4 shadow-kh-card border border-slate-200/60 space-y-3">
-          {activityItems.map((item) => (
-            <div key={item.id} className="flex items-center justify-between gap-3 py-0.5">
-              <div className="flex items-center gap-2.5 min-w-0">
-                <div
-                  className={`w-8 h-8 rounded-full flex items-center justify-center shrink-0 ${item.badgeBg}`}
-                >
-                  <span className="material-symbols-outlined text-[18px]">{item.icon}</span>
-                </div>
-                <div className="min-w-0">
-                  <div className="text-[15px] text-on-surface font-bold truncate">{item.title}</div>
-                  <div className="text-[11px] text-on-surface-variant truncate">{item.subtitle}</div>
-                </div>
-              </div>
-              <span className="text-[11px] font-semibold text-on-surface-variant shrink-0">
-                {item.time}
-              </span>
-            </div>
-          ))}
-        </div>
       </div>
     </div>
   );

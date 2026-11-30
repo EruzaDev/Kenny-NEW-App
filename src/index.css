@@ -313,6 +313,33 @@
   animation: lidarRotate 7s linear infinite;
 }
 
+/* ============================================================================
+   Kenny Logo Blinking Eyes Animation
+   ============================================================================ */
+@keyframes kennyEyeBlink {
+  0%,
+  42%,
+  46%,
+  88%,
+  92%,
+  95%,
+  98%,
+  100% {
+    transform: scaleY(1);
+  }
+  44%,
+  90%,
+  96.5% {
+    transform: scaleY(0.08);
+  }
+}
+
+.kenny-logo-eye {
+  transform-box: fill-box;
+  transform-origin: center 52%;
+  animation: kennyEyeBlink 5.4s ease-in-out infinite;
+}
+
 /* Kinetic Habitat Elevation Shadows */
 .shadow-kh-card {
   box-shadow: 0 4px 20px -2px rgba(15, 23, 42, 0.05),
@@ -343,7 +370,8 @@
   .animate-lidar-rotate,
   .animate-lidar-wave,
   .animate-lidar-wave-delayed,
-  .animate-spin-slow {
+  .animate-spin-slow,
+  .kenny-logo-eye {
     animation: none !important;
   }
 }

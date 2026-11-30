@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { KennyLogo } from './KennyLogo';
 
 interface AboutScreenProps {
   onNotify: (msg: string) => void;
@@ -52,13 +53,6 @@ const TEAM_MEMBERS = [
   },
 ];
 
-const STACK_ITEMS = [
-  { title: 'ROS 2 Nav', subtitle: 'Nav2 & SLAM', icon: 'explore' },
-  { title: 'ESP32 Core', subtitle: 'FreeRTOS Motor', icon: 'memory' },
-  { title: 'FastAPI Pipe', subtitle: 'Live WebSockets', icon: 'sync_alt' },
-  { title: 'Tactile UI', subtitle: 'Kinetic System', icon: 'touch_app' },
-];
-
 export function AboutScreen({ onNotify }: AboutScreenProps) {
   const [failedAvatars, setFailedAvatars] = useState<Record<string, boolean>>({});
 
@@ -77,13 +71,18 @@ export function AboutScreen({ onNotify }: AboutScreenProps) {
           </span>
         </div>
 
-        <div className="z-10 mt-1">
-          <h1 className="text-[24px] leading-[32px] text-on-surface tracking-tight font-extrabold">
-            Kenny Project
-          </h1>
-          <p className="text-[14px] leading-[20px] text-on-surface-variant mt-1">
-            Autonomous Self-Driving Domestic Smart Can &amp; Kinetic Companion.
-          </p>
+        <div className="z-10 mt-1 flex items-center gap-3">
+          <div className="w-12 h-12 rounded-2xl bg-surface-container-lowest shadow-sm flex items-center justify-center shrink-0">
+            <KennyLogo className="w-9 h-9" />
+          </div>
+          <div className="min-w-0">
+            <h1 className="text-[24px] leading-[32px] text-on-surface tracking-tight font-extrabold">
+              KENNY
+            </h1>
+            <p className="text-[14px] leading-[20px] text-on-surface-variant mt-0.5">
+              Autonomous waste collection robot.
+            </p>
+          </div>
         </div>
 
         <div className="z-10 grid grid-cols-3 gap-2 pt-1 mt-1">
@@ -193,63 +192,8 @@ export function AboutScreen({ onNotify }: AboutScreenProps) {
         ))}
       </section>
 
-      {/* System Architecture & Tech Stack Grid */}
-      <section className="flex flex-col gap-2.5">
-        <div className="px-1 flex items-center justify-between">
-          <h2 className="text-[20px] leading-[28px] text-on-surface font-bold">Architecture</h2>
-          <span className="text-[11px] font-semibold text-on-surface-variant">v1.0 Stack</span>
-        </div>
-        <div className="grid grid-cols-2 gap-2.5">
-          {STACK_ITEMS.map((item) => (
-            <div
-              key={item.title}
-              className="bg-surface-container-lowest p-3.5 rounded-2xl shadow-kh-card border border-slate-200/60 flex items-center gap-2.5"
-            >
-              <div className="w-9 h-9 rounded-lg bg-surface-container flex items-center justify-center text-primary shrink-0">
-                <span className="material-symbols-outlined text-[20px]">{item.icon}</span>
-              </div>
-              <div className="flex flex-col min-w-0">
-                <span className="text-[15px] text-on-surface font-bold truncate">{item.title}</span>
-                <span className="text-[11px] text-outline truncate">{item.subtitle}</span>
-              </div>
-            </div>
-          ))}
-        </div>
-      </section>
-
-      {/* Open Source, Documentation & Repos */}
-      <section className="flex flex-col gap-2">
-        <div className="px-1">
-          <h2 className="text-[20px] leading-[28px] text-on-surface font-bold">Resources</h2>
-        </div>
-        <div className="grid grid-cols-2 gap-2.5">
-          <button
-            type="button"
-            onClick={() => onNotify('Kenny Robotics Repository — v1.0.0')}
-            className="min-h-[50px] px-4 py-3 rounded-full bg-primary-container hover:bg-primary text-on-primary text-[15px] font-semibold flex items-center justify-center gap-1.5 shadow-kh-cta active:scale-[0.98] transition-all cursor-pointer"
-          >
-            <span className="material-symbols-outlined text-[20px]">code</span>
-            <span>Repository</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => onNotify('Kinetic Habitat SLAM Whitepaper')}
-            className="min-h-[50px] px-4 py-3 rounded-full bg-surface-container-lowest text-on-surface text-[15px] font-semibold flex items-center justify-center gap-1.5 shadow-kh-card border border-slate-200/60 hover:bg-surface-container active:scale-[0.98] transition-all cursor-pointer"
-          >
-            <span className="material-symbols-outlined text-[20px]">description</span>
-            <span>Whitepaper</span>
-          </button>
-        </div>
-      </section>
-
-      {/* Build Telemetry Meta Footer */}
+      {/* Footer */}
       <footer className="pt-1 flex flex-col items-center justify-center gap-1 text-center">
-        <div className="flex items-center gap-2">
-          <span className="w-2 h-2 rounded-full bg-primary-container" />
-          <span className="text-[11px] text-on-surface font-bold">Firmware Hash: 49e2cf7</span>
-          <span className="text-outline">•</span>
-          <span className="text-[11px] text-outline font-semibold">ROS 2 Humble</span>
-        </div>
         <p className="text-[11px] text-outline">
           Designed with kinetic precision for smart domestic spaces • 2025
         </p>

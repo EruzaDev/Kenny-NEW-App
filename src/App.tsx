@@ -7,6 +7,7 @@ import { SettingsScreen } from './components/SettingsScreen';
 import { AboutScreen } from './components/AboutScreen';
 import {
   cancelGoal,
+  fetchHealth,
   fetchMap,
   fetchState,
   sendGoal,
@@ -29,21 +30,21 @@ export function App() {
     typeof navigator !== 'undefined' ? navigator.onLine : true
   );
   const [apiConnected, setApiConnected] = useState(false);
+  const [robotConnected, setRobotConnected] = useState<boolean>(false);
+  const [checkingStatus, setCheckingStatus] = useState<boolean>(true);
   const [syncing, setSyncing] = useState(false);
   const [sending, setSending] = useState(false);
   const [draftPin, setDraftPin] = useState<Pose2D | null>(null);
   const [pinLabel, setPinLabel] = useState('Pinpoint Goal');
-  const [latencyMs, setLatencyMs] = useState<number | null>(null);
   const [streamVersion, setStreamVersion] = useState(0);
   const [tripsCount, setTripsCount] = useState<number>(142);
-  const [totalDistanceKm, setTotalDistanceKm] = useState<number>(4.8);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
 
-  const sentAtRef = useRef<number | null>(null);
   const toastTimerRef = useRef<number | null>(null);
   const lastMapIdRef = useRef<string | null>(map?.id ?? null);
 
   const connected = networkOnline && apiConnected;
+  const kennyOnline = connected && robotConnected;
 
   const showToast = useCallback((msg: string) => {
     if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
@@ -51,16 +52,34 @@ export function App() {
     toastTimerRef.current = window.setTimeout(() => setToastMsg(null), 2600);
   }, []);
 
+  const checkKennyStatus = useCallback(async () => {
+    const hasInternet = typeof navigator !== 'undefined' ? navigator.onLine : true;
+    setNetworkOnline(hasInternet);
+    if (!hasInternet) {
+      setApiConnected(false);
+      setRobotConnected(false);
+      setCheckingStatus(false);
+      return { apiReachable: false, robotConnected: false, robotLastSeenAt: null };
+    }
+    const health = await fetchHealth();
+    setApiConnected(health.apiReachable);
+    setRobotConnected(health.apiReachable && health.robotConnected);
+    setCheckingStatus(false);
+    return health;
+  }, []);
+
   // Track device network online/offline transitions
   useEffect(() => {
     const onOnline = () => {
       setNetworkOnline(true);
       setStreamVersion((v) => v + 1);
+      checkKennyStatus();
     };
     const onOffline = () => {
       setNetworkOnline(false);
       setApiConnected(false);
-      showToast('Offline mode active — using cached SLAM map');
+      setRobotConnected(false);
+      showToast('KENNY is offline — using cached SLAM map');
     };
     window.addEventListener('online', onOnline);
     window.addEventListener('offline', onOffline);
@@ -68,17 +87,52 @@ export function App() {
       window.removeEventListener('online', onOnline);
       window.removeEventListener('offline', onOffline);
     };
-  }, [showToast]);
+  }, [checkKennyStatus, showToast]);
+
+  // Periodically check whether KENNY is online (and re-check when app returns to foreground)
+  useEffect(() => {
+    let active = true;
+    const runCheck = async () => {
+      if (!active) return;
+      await checkKennyStatus();
+    };
+
+    runCheck();
+    const intervalId = window.setInterval(runCheck, 6000);
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        runCheck();
+      }
+    };
+    const onFocus = () => runCheck();
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('focus', onFocus);
+
+    return () => {
+      active = false;
+      window.clearInterval(intervalId);
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('focus', onFocus);
+    };
+  }, [checkKennyStatus, streamVersion]);
 
   // Initial load + Live SSE subscription (gracefully falls back to offline cache)
   const loadInitial = useCallback(async () => {
     setSyncing(true);
     try {
-      const [mapRes, stateRes] = await Promise.all([fetchMap(), fetchState()]);
+      const [mapRes, stateRes, health] = await Promise.all([
+        fetchMap(),
+        fetchState(),
+        fetchHealth(),
+      ]);
       setMap(mapRes.map);
       setState(stateRes.state);
-      const isOnline = !mapRes.offline && !stateRes.offline;
+      const hasInternet = typeof navigator !== 'undefined' ? navigator.onLine : true;
+      setNetworkOnline(hasInternet);
+      const isOnline = hasInternet && !mapRes.offline && !stateRes.offline && health.apiReachable;
       setApiConnected(isOnline);
+      setRobotConnected(isOnline && Boolean(health.robotConnected));
+      setCheckingStatus(false);
     } finally {
       setSyncing(false);
     }
@@ -92,10 +146,14 @@ export function App() {
         setMap(m);
         setState(s);
         setApiConnected(true);
+        setRobotConnected(Boolean(s.robotConnected));
+        setCheckingStatus(false);
       },
       onState: (s) => {
         setState(s);
         setApiConnected(true);
+        setRobotConnected(Boolean(s.robotConnected));
+        setCheckingStatus(false);
       },
       onMap: (m) => {
         const isNewMap = lastMapIdRef.current !== m.id;
@@ -108,22 +166,18 @@ export function App() {
       onGoalSynced: ({ goal, state: s }) => {
         setState(s);
         setApiConnected(true);
-        if (sentAtRef.current) {
-          setLatencyMs(Math.max(1, Math.round(performance.now() - sentAtRef.current)));
-          sentAtRef.current = null;
-        }
+        setRobotConnected(Boolean(s.robotConnected));
         showToast(`Kenny locked "${goal.label}"`);
       },
       onGoalReached: (s) => {
         setState(s);
+        setRobotConnected(Boolean(s.robotConnected));
         setTripsCount((t) => t + 1);
-        if (s.activeGoal?.distanceMeters) {
-          setTotalDistanceKm((d) => Number((d + s.activeGoal!.distanceMeters! / 1000).toFixed(2)));
-        }
         showToast(`Kenny arrived at ${s.activeGoal?.label ?? 'target'}`);
       },
       onError: () => {
         setApiConnected(false);
+        setRobotConnected(false);
       },
     });
 
@@ -157,9 +211,6 @@ export function App() {
           };
           saveCachedState(done);
           setTripsCount((t) => t + 1);
-          if (target.distanceMeters) {
-            setTotalDistanceKm((d) => Number((d + target.distanceMeters! / 1000).toFixed(2)));
-          }
           showToast(`Arrived at ${target.label}`);
           return done;
         }
@@ -192,7 +243,6 @@ export function App() {
   const dispatchGoal = useCallback(
     async (pose: Pose2D, label: string, returnToBase = false) => {
       setSending(true);
-      sentAtRef.current = performance.now();
       try {
         const result = await sendGoal({
           x: pose.x,
@@ -206,8 +256,7 @@ export function App() {
         setDraftPin(null);
         if (result.offline) {
           showToast(`Navigating to ${result.goal.label} (offline preview)`);
-        } else if (sentAtRef.current) {
-          setLatencyMs(Math.max(1, Math.round(performance.now() - sentAtRef.current)));
+        } else {
           showToast(`Dispatched Kenny to ${result.goal.label}`);
         }
       } finally {
@@ -295,6 +344,9 @@ export function App() {
     return (
       <LandingScreen
         tripsCount={tripsCount}
+        internetOnline={connected}
+        kennyOnline={kennyOnline}
+        checkingStatus={checkingStatus}
         onOpenApp={() => {
           setShowLanding(false);
           setActiveTab('home');
@@ -307,8 +359,9 @@ export function App() {
   return (
     <div className="bg-surface text-on-surface flex flex-col min-h-[100dvh] w-full antialiased">
       <AppHeader
-        connected={connected}
-        syncing={syncing}
+        connected={kennyOnline}
+        internetOnline={connected}
+        syncing={syncing || checkingStatus}
         onResync={loadInitial}
         onShowLanding={() => {
           setShowLanding(true);
@@ -321,11 +374,11 @@ export function App() {
           <HomeScreen
             map={map}
             state={state}
+            internetOnline={connected}
+            kennyOnline={kennyOnline}
             draftPin={draftPin}
             pinLabel={pinLabel}
             sending={sending}
-            tripsCount={tripsCount}
-            totalDistanceKm={totalDistanceKm}
             onPlacePin={handlePlacePin}
             onClearPin={() => setDraftPin(null)}
             onPinLabelChange={setPinLabel}
@@ -341,10 +394,9 @@ export function App() {
 
         {activeTab === 'settings' && (
           <SettingsScreen
-            connected={connected}
-            state={state}
+            connected={kennyOnline}
+            apiConnected={connected}
             map={map}
-            latencyMs={latencyMs}
             onApiBaseChanged={() => setStreamVersion((v) => v + 1)}
             onResync={loadInitial}
             onUploadMapFile={handleUploadMapFile}

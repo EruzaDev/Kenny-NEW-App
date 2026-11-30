@@ -62,17 +62,55 @@ function buildAuthHeaders(extra?: Record<string, string>): Record<string, string
   return headers;
 }
 
-async function fetchWithTimeout(input: string, init?: RequestInit): Promise<Response> {
+async function fetchWithTimeout(
+  input: string,
+  init?: RequestInit,
+  timeoutMs = REQUEST_TIMEOUT_MS
+): Promise<Response> {
   if (typeof navigator !== 'undefined' && !navigator.onLine) {
     throw new Error('Device is offline');
   }
   const controller = new AbortController();
-  const timer = window.setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+  const timer = window.setTimeout(() => controller.abort(), timeoutMs);
   try {
     const headers = buildAuthHeaders(init?.headers as Record<string, string> | undefined);
     return await fetch(input, { ...init, headers, signal: controller.signal });
   } finally {
     window.clearTimeout(timer);
+  }
+}
+
+export interface KennyHealthStatus {
+  apiReachable: boolean;
+  robotConnected: boolean;
+  robotLastSeenAt: string | null;
+}
+
+export async function fetchHealth(): Promise<KennyHealthStatus> {
+  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    return { apiReachable: false, robotConnected: false, robotLastSeenAt: null };
+  }
+  try {
+    const res = await fetchWithTimeout(
+      `${getApiBase()}/health?t=${Date.now()}`,
+      { cache: 'no-store' },
+      6000
+    );
+    if (!res.ok) {
+      return { apiReachable: false, robotConnected: false, robotLastSeenAt: null };
+    }
+    const data = (await res.json()) as {
+      ok?: boolean;
+      robotConnected?: boolean;
+      robotLastSeenAt?: string | null;
+    };
+    return {
+      apiReachable: Boolean(data.ok ?? true),
+      robotConnected: Boolean(data.robotConnected),
+      robotLastSeenAt: data.robotLastSeenAt ?? null,
+    };
+  } catch {
+    return { apiReachable: false, robotConnected: false, robotLastSeenAt: null };
   }
 }
 
