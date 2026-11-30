@@ -69,6 +69,7 @@ export interface NavGoal {
   syncedBackAt: string;
   status: GoalStatus;
   distanceMeters?: number;
+  isRoam?: boolean;
 }
 
 export interface Waypoint {
@@ -94,6 +95,8 @@ export interface KennyState {
   online: boolean;
   robotConnected?: boolean;
   armed?: boolean;
+  roaming?: boolean;
+  roamPausedForRequest?: boolean;
   navState?: string;
   navDetail?: string;
   battery: number;

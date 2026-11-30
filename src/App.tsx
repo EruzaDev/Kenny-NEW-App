@@ -12,10 +12,11 @@ import {
   fetchState,
   sendGoal,
   setBaseDock,
+  setRoamingMode,
   subscribeEvents,
   uploadCustomMap,
 } from './lib/api';
-import { loadCachedMap, loadCachedState, saveCachedState } from './lib/offlineStore';
+import { buildOfflineGoal, loadCachedMap, loadCachedState, saveCachedState } from './lib/offlineStore';
 import type { KennyState, Pose2D, SavedMap, Waypoint } from './types';
 
 export function App() {
@@ -185,9 +186,49 @@ export function App() {
     };
   }, [loadInitial, showToast, streamVersion]);
 
-  // Local offline navigation simulation so goal preview works seamlessly without a server
+  // Local offline navigation + roaming simulation so goal preview works seamlessly without a server
   useEffect(() => {
-    if (connected || state?.status !== 'navigating' || !state.activeGoal) return;
+    if (connected) return;
+    if (state?.roaming && !state.roamPausedForRequest && state.status !== 'navigating' && map) {
+      const pickTimer = window.setTimeout(() => {
+        setState((prev) => {
+          if (!prev || !prev.roaming || prev.roamPausedForRequest || prev.status === 'navigating') {
+            return prev;
+          }
+          const ox = map.origin?.[0] ?? 0;
+          const oy = map.origin?.[1] ?? 0;
+          const angle = Math.random() * Math.PI * 2;
+          const dist = 1.1 + Math.random() * 1.4;
+          const margin = Math.min(0.4, map.widthMeters * 0.08, map.heightMeters * 0.08);
+          const nx = Number(
+            Math.max(ox + margin, Math.min(ox + map.widthMeters - margin, prev.pose.x + Math.cos(angle) * dist)).toFixed(2)
+          );
+          const ny = Number(
+            Math.max(oy + margin, Math.min(oy + map.heightMeters - margin, prev.pose.y + Math.sin(angle) * dist)).toFixed(2)
+          );
+          const { goal, state: built } = buildOfflineGoal(prev, map, {
+            x: nx,
+            y: ny,
+            yaw: Number(Math.atan2(ny - prev.pose.y, nx - prev.pose.x).toFixed(3)),
+            label: 'Roaming Nearby',
+            deviceId: 'Kenny Roam',
+          });
+          const next: KennyState = {
+            ...built,
+            roaming: true,
+            roamPausedForRequest: false,
+            navState: 'ROAMING',
+            navDetail: `Roaming nearby (${nx.toFixed(1)}m, ${ny.toFixed(1)}m)`,
+            activeGoal: { ...goal, isRoam: true },
+          };
+          saveCachedState(next);
+          return next;
+        });
+      }, 900);
+      return () => window.clearTimeout(pickTimer);
+    }
+
+    if (state?.status !== 'navigating' || !state.activeGoal) return;
 
     const timer = window.setInterval(() => {
       setState((prev) => {
@@ -209,8 +250,10 @@ export function App() {
             lastUpdatedAt: new Date().toISOString(),
           };
           saveCachedState(done);
-          setTripsCount((t) => t + 1);
-          showToast(`Arrived at ${target.label}`);
+          if (!target.isRoam) {
+            setTripsCount((t) => t + 1);
+            showToast(`Arrived at ${target.label}`);
+          }
           return done;
         }
 
@@ -237,7 +280,7 @@ export function App() {
     }, 110);
 
     return () => window.clearInterval(timer);
-  }, [connected, state?.status, state?.activeGoal?.id, showToast]);
+  }, [connected, map, state?.roaming, state?.roamPausedForRequest, state?.status, state?.activeGoal?.id, showToast]);
 
   const dispatchGoal = useCallback(
     async (pose: Pose2D, label: string, returnToBase = false) => {
@@ -312,6 +355,23 @@ export function App() {
     showToast('Emergency Stop — navigation halted');
   }, [showToast]);
 
+  const handleToggleRoaming = useCallback(async () => {
+    const nextEnabled = !state?.roaming;
+    setSending(true);
+    try {
+      const res = await setRoamingMode(nextEnabled);
+      setState(res.state);
+      setApiConnected(!res.offline);
+      showToast(
+        nextEnabled
+          ? 'Roaming Mode ON — Kenny will roam nearby free paths'
+          : 'Roaming Mode OFF'
+      );
+    } finally {
+      setSending(false);
+    }
+  }, [state?.roaming, showToast]);
+
   const handleUploadMapFile = useCallback(
     (file: File, widthMeters: number, heightMeters: number) => {
       const reader = new FileReader();
@@ -377,6 +437,7 @@ export function App() {
             onSendGoal={handleSendDraftGoal}
             onSetBase={handleSetBaseFromPin}
             onSendToDock={handleSendToDock}
+            onToggleRoaming={handleToggleRoaming}
             onCancelGoal={handleCancelGoal}
             onTargetWaypoint={handleTargetWaypoint}
             onResync={loadInitial}

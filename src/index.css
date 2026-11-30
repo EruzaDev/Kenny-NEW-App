@@ -340,6 +340,67 @@
   animation: kennyEyeBlink 5.4s ease-in-out infinite;
 }
 
+/* ============================================================================
+   Kenny 4WD Robot Running Animation
+   ============================================================================ */
+@keyframes kennyWheelSpin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+@keyframes kennyBodyBounce {
+  0%,
+  100% {
+    transform: translateY(0px) rotate(2deg);
+  }
+  50% {
+    transform: translateY(-2.4px) rotate(3deg);
+  }
+}
+@keyframes kennyRoadScroll {
+  from {
+    stroke-dashoffset: 0;
+  }
+  to {
+    stroke-dashoffset: 36;
+  }
+}
+@keyframes kennyMotionStreak {
+  0% {
+    transform: translateX(0px);
+    opacity: 0.75;
+  }
+  100% {
+    transform: translateX(-18px);
+    opacity: 0;
+  }
+}
+.animate-kenny-wheel {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: kennyWheelSpin 0.65s linear infinite;
+}
+.animate-kenny-bounce {
+  transform-box: fill-box;
+  transform-origin: center bottom;
+  animation: kennyBodyBounce 0.42s ease-in-out infinite;
+}
+.animate-kenny-road {
+  animation: kennyRoadScroll 0.55s linear infinite;
+}
+.animate-kenny-streak-1 {
+  animation: kennyMotionStreak 0.75s ease-out infinite;
+}
+.animate-kenny-streak-2 {
+  animation: kennyMotionStreak 0.75s ease-out 0.25s infinite;
+}
+.animate-kenny-streak-3 {
+  animation: kennyMotionStreak 0.75s ease-out 0.5s infinite;
+}
+
 /* Kinetic Habitat Elevation Shadows */
 .shadow-kh-card {
   box-shadow: 0 4px 20px -2px rgba(15, 23, 42, 0.05),
@@ -371,7 +432,13 @@
   .animate-lidar-wave,
   .animate-lidar-wave-delayed,
   .animate-spin-slow,
-  .kenny-logo-eye {
+  .kenny-logo-eye,
+  .animate-kenny-wheel,
+  .animate-kenny-bounce,
+  .animate-kenny-road,
+  .animate-kenny-streak-1,
+  .animate-kenny-streak-2,
+  .animate-kenny-streak-3 {
     animation: none !important;
   }
 }

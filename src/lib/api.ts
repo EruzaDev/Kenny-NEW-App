@@ -215,6 +215,8 @@ export async function cancelGoal(): Promise<{ ok: boolean; state: KennyState; of
     const current = loadCachedState();
     const nextState: KennyState = {
       ...current,
+      roaming: false,
+      roamPausedForRequest: false,
       status: 'canceled',
       activeGoal: current.activeGoal ? { ...current.activeGoal, status: 'canceled' } : null,
       plannedPath: [],
@@ -223,6 +225,37 @@ export async function cancelGoal(): Promise<{ ok: boolean; state: KennyState; of
     };
     saveCachedState(nextState);
     return { ok: true, state: nextState, offline: true };
+  }
+}
+
+export async function setRoamingMode(
+  enabled: boolean
+): Promise<{ ok: boolean; roaming: boolean; state: KennyState; offline: boolean }> {
+  try {
+    const res = await fetchWithTimeout(`${getApiBase()}/roam`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ enabled }),
+    });
+    if (!res.ok) throw new Error('Failed to toggle roaming mode');
+    const data = (await res.json()) as { ok: boolean; roaming: boolean; state: KennyState };
+    saveCachedState(data.state);
+    return { ...data, offline: false };
+  } catch {
+    const current = loadCachedState();
+    const nextState: KennyState = {
+      ...current,
+      roaming: enabled,
+      roamPausedForRequest: false,
+      status: !enabled && current.activeGoal?.isRoam ? 'idle' : current.status,
+      plannedPath: !enabled && current.activeGoal?.isRoam ? [] : current.plannedPath,
+      remainingMeters: !enabled && current.activeGoal?.isRoam ? 0 : current.remainingMeters,
+      navState: enabled ? 'ROAMING' : 'IDLE',
+      navDetail: enabled ? 'Roaming mode active (offline preview)' : 'Roaming mode stopped',
+      lastUpdatedAt: new Date().toISOString(),
+    };
+    saveCachedState(nextState);
+    return { ok: true, roaming: enabled, state: nextState, offline: true };
   }
 }
 

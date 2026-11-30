@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { KennyState, Pose2D, SavedMap, Waypoint } from '../types';
+import { KennyRobotAnimation } from './KennyRobotAnimation';
 
 interface HomeScreenProps {
   map: SavedMap | null;
@@ -15,6 +16,7 @@ interface HomeScreenProps {
   onSendGoal: () => void;
   onSetBase: () => void;
   onSendToDock: () => void;
+  onToggleRoaming: () => void;
   onCancelGoal: () => void;
   onTargetWaypoint: (wp: Waypoint) => void;
   onResync: () => void;
@@ -44,6 +46,7 @@ export function HomeScreen({
   onSendGoal,
   onSetBase,
   onSendToDock,
+  onToggleRoaming,
   onCancelGoal,
   onTargetWaypoint,
   onResync,
@@ -325,13 +328,19 @@ export function HomeScreen({
       : '';
 
   const isNavigating = state?.status === 'navigating';
+  const isRoaming = Boolean(state?.roaming);
+  const roamPausedForRequest = Boolean(state?.roamPausedForRequest);
+  const isActivelyRoaming = isRoaming && !roamPausedForRequest;
+  const isRobotMoving = isNavigating || isActivelyRoaming;
   const progressPct = Math.round((state?.progress ?? 0) * 100);
   const isViewTransformed =
     Math.abs(view.scale - 1) > 0.02 || Math.abs(view.x) > 1 || Math.abs(view.y) > 1;
 
   const statusPillText = isNavigating
-    ? `En route • ${state?.remainingMeters.toFixed(1) ?? '0.0'}m`
-    : `Pose: x=${robotPose.x.toFixed(1)}m, y=${robotPose.y.toFixed(1)}m (${headingDeg}°)`;
+    ? `${isActivelyRoaming && state?.activeGoal?.isRoam ? 'Roaming' : 'En route'} • ${state?.remainingMeters.toFixed(1) ?? '0.0'}m`
+    : isActivelyRoaming
+      ? 'Roaming • Picking nearby path'
+      : `Pose: x=${robotPose.x.toFixed(1)}m, y=${robotPose.y.toFixed(1)}m (${headingDeg}°)`;
 
   const draftPinChip = draftPin && (
     <div className="mt-3 flex flex-col gap-2 rounded-xl bg-surface-container-low px-3 py-2.5">
@@ -1000,18 +1009,19 @@ export function HomeScreen({
         </div>
       </div>
 
+      {/* Live 4WD Kenny Running Animation Card */}
+      <KennyRobotAnimation
+        isMoving={isRobotMoving}
+        isRoaming={isRoaming}
+        roamPausedForRequest={roamPausedForRequest}
+        status={state?.status ?? 'idle'}
+        goalLabel={state?.activeGoal?.label}
+        remainingMeters={state?.remainingMeters ?? 0}
+      />
+
       {/* Primary Interactive Control Actions (inline mode) */}
       <div className="flex flex-col gap-2 w-full">
-        {isNavigating ? (
-          <button
-            type="button"
-            onClick={onCancelGoal}
-            className="w-full min-h-[54px] rounded-full bg-error hover:bg-tertiary text-on-error text-[16px] font-bold flex items-center justify-center gap-2 shadow-kh-emergency active:scale-[0.98] transition-all cursor-pointer"
-          >
-            <span className="material-symbols-outlined text-[22px]">stop_circle</span>
-            <span>Emergency Stop</span>
-          </button>
-        ) : draftPin ? (
+        {draftPin ? (
           <button
             type="button"
             disabled={sending}
@@ -1021,6 +1031,15 @@ export function HomeScreen({
             <span className="material-symbols-outlined text-[22px]">navigation</span>
             <span>{sending ? 'Sending Goal…' : `Send KENNY to ${pinLabel || 'Pinpoint'}`}</span>
           </button>
+        ) : isNavigating ? (
+          <button
+            type="button"
+            onClick={onCancelGoal}
+            className="w-full min-h-[54px] rounded-full bg-error hover:bg-tertiary text-on-error text-[16px] font-bold flex items-center justify-center gap-2 shadow-kh-emergency active:scale-[0.98] transition-all cursor-pointer"
+          >
+            <span className="material-symbols-outlined text-[22px]">stop_circle</span>
+            <span>Emergency Stop</span>
+          </button>
         ) : (
           <div className="w-full min-h-[48px] rounded-full bg-surface-container text-on-surface-variant text-[13px] font-semibold flex items-center justify-center gap-2 px-4">
             <span className="material-symbols-outlined text-[18px] text-primary">touch_app</span>
@@ -1028,17 +1047,40 @@ export function HomeScreen({
           </div>
         )}
 
-        <button
-          type="button"
-          disabled={sending}
-          onClick={onSendToDock}
-          className="w-full min-h-[50px] rounded-full bg-surface-container-lowest text-on-surface text-[16px] font-semibold flex items-center justify-center gap-2 shadow-kh-card border border-slate-200/70 hover:bg-surface-container-low active:scale-[0.98] transition-all disabled:opacity-60 cursor-pointer"
-        >
-          <span className="material-symbols-outlined text-[22px] text-on-surface-variant">
-            home_pin
-          </span>
-          <span>Send to Dock</span>
-        </button>
+        <div className="grid grid-cols-2 gap-2 w-full">
+          <button
+            type="button"
+            disabled={sending}
+            onClick={onToggleRoaming}
+            aria-pressed={isRoaming}
+            className={`w-full min-h-[50px] rounded-full text-[15px] font-semibold flex items-center justify-center gap-2 shadow-kh-card border active:scale-[0.98] transition-all disabled:opacity-60 cursor-pointer ${
+              isRoaming
+                ? 'bg-primary text-white border-primary shadow-kh-cta'
+                : 'bg-surface-container-lowest text-on-surface border-slate-200/70 hover:bg-surface-container-low'
+            }`}
+          >
+            <span
+              className={`material-symbols-outlined text-[20px] ${
+                isRoaming ? 'text-primary-fixed animate-spin-slow' : 'text-primary'
+              }`}
+            >
+              explore
+            </span>
+            <span>{isRoaming ? 'Roaming: ON' : 'Roam Mode'}</span>
+          </button>
+
+          <button
+            type="button"
+            disabled={sending}
+            onClick={onSendToDock}
+            className="w-full min-h-[50px] rounded-full bg-surface-container-lowest text-on-surface text-[15px] font-semibold flex items-center justify-center gap-2 shadow-kh-card border border-slate-200/70 hover:bg-surface-container-low active:scale-[0.98] transition-all disabled:opacity-60 cursor-pointer"
+          >
+            <span className="material-symbols-outlined text-[20px] text-on-surface-variant">
+              home_pin
+            </span>
+            <span>Send to Dock</span>
+          </button>
+        </div>
       </div>
     </div>
   );
