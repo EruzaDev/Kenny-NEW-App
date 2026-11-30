@@ -101,7 +101,7 @@ export function AboutScreen({ onNotify }: AboutScreenProps) {
         <div className="flex items-center justify-between z-10">
           <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-surface-container-lowest text-on-surface text-[11px] font-semibold shadow-sm">
             <span className="w-1.5 h-1.5 rounded-full bg-primary-container" />
-            CS 3214 • Engineering Build
+            v1.0.0 Engineering Build
           </span>
           <span className="text-[11px] text-on-surface-variant font-bold uppercase tracking-wider">
             Project ID: KNY-704
@@ -155,7 +155,7 @@ export function AboutScreen({ onNotify }: AboutScreenProps) {
               Team Einsteinium
             </h2>
             <p className="text-[12px] font-semibold text-on-surface-variant">
-              CS 3214 • Adviser: Rosel O. Onesa, MIT
+              Built by Hardware &amp; Robotics Software Architects
             </p>
           </div>
           <span className="px-2.5 py-1 rounded-full bg-surface-container-high text-on-surface-variant text-[11px] font-bold shrink-0">
@@ -240,7 +240,7 @@ export function AboutScreen({ onNotify }: AboutScreenProps) {
       {/* Footer */}
       <footer className="pt-1 flex flex-col items-center justify-center gap-1 text-center">
         <p className="text-[11px] text-outline">
-          Team Einsteinium • CS 3214 • KENNY Autonomous Waste Collection Robot
+          Team Einsteinium • KENNY Autonomous Waste Collection Robot
         </p>
       </footer>
     </div>

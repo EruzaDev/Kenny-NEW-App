@@ -1009,7 +1009,7 @@ export function HomeScreen({
         </div>
       </div>
 
-      {/* Live 4WD Kenny Running Animation Card */}
+      {/* Live 4WD Kenny Running / Idle / Debug Animation Card */}
       <KennyRobotAnimation
         isMoving={isRobotMoving}
         isRoaming={isRoaming}
@@ -1017,6 +1017,11 @@ export function HomeScreen({
         status={state?.status ?? 'idle'}
         goalLabel={state?.activeGoal?.label}
         remainingMeters={state?.remainingMeters ?? 0}
+        navState={state?.navState}
+        navDetail={state?.navDetail}
+        missingSensors={state?.missingSensors}
+        sensorHealth={state?.sensorHealth}
+        hardwareFault={state?.hardwareFault}
       />
 
       {/* Primary Interactive Control Actions (inline mode) */}

@@ -401,6 +401,112 @@
   animation: kennyMotionStreak 0.75s ease-out 0.5s infinite;
 }
 
+/* Kenny 4WD Idle & Sensor Debug Animations */
+@keyframes kennyIdleBreath {
+  0%,
+  100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-1.8px);
+  }
+}
+@keyframes kennyIdleShadow {
+  0%,
+  100% {
+    transform: scaleX(1);
+    opacity: 0.12;
+  }
+  50% {
+    transform: scaleX(0.94);
+    opacity: 0.08;
+  }
+}
+@keyframes kennyIdleEyeBlink {
+  0%,
+  44%,
+  48%,
+  89%,
+  93%,
+  100% {
+    transform: scaleY(1);
+  }
+  46%,
+  91% {
+    transform: scaleY(0.1);
+  }
+}
+@keyframes kennyIdleLidarPing {
+  0% {
+    r: 2.5;
+    opacity: 0.75;
+    stroke-width: 1.4;
+  }
+  100% {
+    r: 13;
+    opacity: 0;
+    stroke-width: 0.4;
+  }
+}
+@keyframes kennyChestPulse {
+  0%,
+  100% {
+    opacity: 0.45;
+  }
+  50% {
+    opacity: 0.95;
+  }
+}
+@keyframes kennyDebugTilt {
+  0%,
+  100% {
+    transform: translateY(0px) rotate(-1.5deg);
+  }
+  50% {
+    transform: translateY(-1.2px) rotate(2deg);
+  }
+}
+@keyframes kennyQuestionFloat {
+  0%,
+  100% {
+    transform: translateY(0px) scale(1);
+  }
+  50% {
+    transform: translateY(-3.5px) scale(1.06);
+  }
+}
+.animate-kenny-idle-body {
+  transform-box: fill-box;
+  transform-origin: center bottom;
+  animation: kennyIdleBreath 2.8s ease-in-out infinite;
+}
+.animate-kenny-idle-shadow {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: kennyIdleShadow 2.8s ease-in-out infinite;
+}
+.animate-kenny-idle-eye {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: kennyIdleEyeBlink 4.8s ease-in-out infinite;
+}
+.animate-kenny-lidar-idle {
+  animation: kennyIdleLidarPing 2.6s cubic-bezier(0.2, 0.6, 0.4, 1) infinite;
+}
+.animate-kenny-chest-pulse {
+  animation: kennyChestPulse 2.4s ease-in-out infinite;
+}
+.animate-kenny-debug-tilt {
+  transform-box: fill-box;
+  transform-origin: center bottom;
+  animation: kennyDebugTilt 2.2s ease-in-out infinite;
+}
+.animate-kenny-question {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: kennyQuestionFloat 1.5s ease-in-out infinite;
+}
+
 /* Kinetic Habitat Elevation Shadows */
 .shadow-kh-card {
   box-shadow: 0 4px 20px -2px rgba(15, 23, 42, 0.05),
@@ -438,7 +544,14 @@
   .animate-kenny-road,
   .animate-kenny-streak-1,
   .animate-kenny-streak-2,
-  .animate-kenny-streak-3 {
+  .animate-kenny-streak-3,
+  .animate-kenny-idle-body,
+  .animate-kenny-idle-shadow,
+  .animate-kenny-idle-eye,
+  .animate-kenny-lidar-idle,
+  .animate-kenny-chest-pulse,
+  .animate-kenny-debug-tilt,
+  .animate-kenny-question {
     animation: none !important;
   }
 }

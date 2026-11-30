@@ -99,6 +99,9 @@ let state = {
   armed: false,
   navState: 'IDLE',
   navDetail: '',
+  missingSensors: [],
+  sensorHealth: {},
+  hardwareFault: null,
   battery: 88,
   status: 'idle',
   pose: { x: 1.6, y: 7.8, yaw: 0 },
@@ -678,6 +681,15 @@ app.post('/api/robot/state', (req, res) => {
   if (typeof body.armed === 'boolean') state.armed = body.armed;
   if (typeof body.navState === 'string') state.navState = body.navState;
   if (typeof body.navDetail === 'string') state.navDetail = body.navDetail;
+  if (Array.isArray(body.missingSensors)) {
+    state.missingSensors = body.missingSensors.map((s) => String(s).trim()).filter(Boolean);
+  }
+  if (body.sensorHealth && typeof body.sensorHealth === 'object' && !Array.isArray(body.sensorHealth)) {
+    state.sensorHealth = body.sensorHealth;
+  }
+  if (typeof body.hardwareFault === 'string' || body.hardwareFault === null) {
+    state.hardwareFault = body.hardwareFault;
+  }
 
   if (body.pose && typeof body.pose.x === 'number' && typeof body.pose.y === 'number') {
     state.pose = {

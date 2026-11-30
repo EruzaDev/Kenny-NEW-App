@@ -7,3 +7,5 @@ dist-ssr
 __pycache__/
 *.pyc
 *.tsbuildinfo
+
+/build/android/

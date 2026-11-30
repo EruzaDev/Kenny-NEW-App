@@ -99,6 +99,9 @@ export interface KennyState {
   roamPausedForRequest?: boolean;
   navState?: string;
   navDetail?: string;
+  missingSensors?: string[];
+  sensorHealth?: Record<string, boolean | string>;
+  hardwareFault?: string | null;
   battery: number;
   status: 'idle' | 'navigating' | 'reached' | 'canceled';
   pose: Pose2D;

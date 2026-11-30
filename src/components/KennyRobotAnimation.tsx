@@ -5,6 +5,92 @@ interface KennyRobotAnimationProps {
   status: 'idle' | 'navigating' | 'reached' | 'canceled';
   goalLabel?: string | null;
   remainingMeters?: number;
+  navState?: string;
+  navDetail?: string;
+  missingSensors?: string[];
+  sensorHealth?: Record<string, boolean | string>;
+  hardwareFault?: string | null;
+}
+
+const HARDWARE_LABEL_MAP: Record<string, string> = {
+  lidar: 'LiDAR',
+  rplidar: 'LiDAR',
+  mcu: 'Microcontroller',
+  microcontroller: 'Microcontroller',
+  esp32: 'ESP32',
+  arduino: 'Arduino',
+  stm32: 'STM32',
+  imu: 'IMU',
+  camera: 'Camera',
+  ultrasonic: 'Ultrasonic',
+  sonar: 'Ultrasonic',
+  motor: 'Motor Driver',
+  motors: 'Motor Driver',
+  encoder: 'Encoder',
+  encoders: 'Encoders',
+  serial: 'Serial / MCU',
+};
+
+function formatHardwareName(raw: string): string {
+  const trimmed = raw.trim();
+  const mapped = HARDWARE_LABEL_MAP[trimmed.toLowerCase()];
+  if (mapped) return mapped;
+  return trimmed
+    .replace(/[_-]+/g, ' ')
+    .replace(/\b\w/g, (ch) => ch.toUpperCase());
+}
+
+function detectMissingHardware({
+  navState,
+  navDetail,
+  missingSensors,
+  sensorHealth,
+  hardwareFault,
+}: Pick<
+  KennyRobotAnimationProps,
+  'navState' | 'navDetail' | 'missingSensors' | 'sensorHealth' | 'hardwareFault'
+>): { needsDebugging: boolean; missingItems: string[]; faultMessage: string | null } {
+  const missingSet = new Set<string>();
+
+  if (Array.isArray(missingSensors)) {
+    for (const item of missingSensors) {
+      if (item && item.trim()) missingSet.add(formatHardwareName(item));
+    }
+  }
+
+  if (sensorHealth && typeof sensorHealth === 'object') {
+    for (const [key, value] of Object.entries(sensorHealth)) {
+      if (
+        value === false ||
+        (typeof value === 'string' &&
+          /missing|offline|error|fail|disconnect|timeout|fault|not.?found/i.test(value))
+      ) {
+        missingSet.add(formatHardwareName(key));
+      }
+    }
+  }
+
+  const stateFault =
+    typeof navState === 'string' &&
+    /error|fault|missing|sensor|mcu|hardware|debug/i.test(navState);
+
+  const detailFault =
+    typeof navDetail === 'string' &&
+    /missing|no lidar|no sensor|sensor.*(fail|error|offline|disconnect|missing)|microcontroller|esp32|arduino|stm32|\bmcu\b|serial.*(fail|error|disconnect|lost)|check.*(sensor|bridge|mcu|lidar|motor)/i.test(
+      navDetail
+    );
+
+  const explicitFault = typeof hardwareFault === 'string' && hardwareFault.trim().length > 0;
+  const missingItems = Array.from(missingSet);
+  const needsDebugging = missingItems.length > 0 || explicitFault || stateFault || detailFault;
+
+  const faultMessage = explicitFault
+    ? hardwareFault!.trim()
+    : detailFault && navDetail
+      ? navDetail.trim()
+      : null;
+
+  return { needsDebugging, missingItems, faultMessage };
 }
 
 function WheelSvg({
@@ -84,12 +170,38 @@ export function KennyRobotAnimation({
   status,
   goalLabel,
   remainingMeters = 0,
+  navState,
+  navDetail,
+  missingSensors,
+  sensorHealth,
+  hardwareFault,
 }: KennyRobotAnimationProps) {
+  const { needsDebugging, missingItems, faultMessage } = detectMissingHardware({
+    navState,
+    navDetail,
+    missingSensors,
+    sensorHealth,
+    hardwareFault,
+  });
+
+  const isDriving = isMoving && !needsDebugging;
+  const isIdle = !isDriving && !needsDebugging;
+
   let badgeText = 'STANDBY';
   let badgeClass = 'bg-surface-container text-on-surface-variant';
   let subtitle = '4WD parked • ready for goal or roam';
 
-  if (isMoving) {
+  if (needsDebugging) {
+    badgeText = 'NEEDS DEBUG';
+    badgeClass = 'bg-amber-100 text-amber-900 border border-amber-300/80';
+    if (missingItems.length > 0) {
+      subtitle = `Missing ${missingItems.join(', ')} • needs debugging`;
+    } else if (faultMessage) {
+      subtitle = `${faultMessage} • needs debugging`;
+    } else {
+      subtitle = 'Sensor or microcontroller missing • needs debugging';
+    }
+  } else if (isDriving) {
     if (isRoaming && !roamPausedForRequest) {
       badgeText = 'ROAMING';
       badgeClass = 'bg-primary-fixed text-on-primary-fixed';
@@ -115,20 +227,50 @@ export function KennyRobotAnimation({
     subtitle = 'Drive halted • 4WD parked';
   }
 
+  const bodyAnimClass = needsDebugging
+    ? 'animate-kenny-debug-tilt'
+    : isDriving
+      ? 'animate-kenny-bounce'
+      : 'animate-kenny-idle-body';
+
   return (
-    <div className="w-full rounded-2xl bg-surface-container-lowest px-4 py-3 shadow-kh-card border border-slate-200/70 flex items-center gap-3 overflow-hidden">
+    <div
+      className={`w-full rounded-2xl bg-surface-container-lowest px-4 py-3 shadow-kh-card border flex items-center gap-3 overflow-hidden transition-colors ${
+        needsDebugging ? 'border-amber-300/90' : 'border-slate-200/70'
+      }`}
+    >
       {/* 4WD Upright Creeper-Silhouette Kenny Robot SVG */}
-      <div className="relative w-[132px] h-[82px] shrink-0 rounded-xl bg-surface-container-low/80 border border-slate-200/60 overflow-hidden">
+      <div
+        className={`relative w-[132px] h-[82px] shrink-0 rounded-xl border overflow-hidden ${
+          needsDebugging
+            ? 'bg-amber-50/70 border-amber-200/80'
+            : 'bg-surface-container-low/80 border-slate-200/60'
+        }`}
+      >
         <svg
           viewBox="0 0 156 96"
           className="w-full h-full"
           fill="none"
           xmlns="http://www.w3.org/2000/svg"
           role="img"
-          aria-label={isMoving ? 'Kenny 4WD robot driving' : 'Kenny 4WD robot stopped'}
+          aria-label={
+            needsDebugging
+              ? 'Kenny 4WD robot missing sensor or microcontroller, needs debugging'
+              : isDriving
+                ? 'Kenny 4WD robot driving'
+                : 'Kenny 4WD robot idling'
+          }
         >
           {/* Soft floor shadow */}
-          <ellipse cx="82" cy="84" rx="40" ry="4.5" fill="#0b1c30" fillOpacity="0.12" />
+          <ellipse
+            cx="82"
+            cy="84"
+            rx="40"
+            ry="4.5"
+            fill="#0b1c30"
+            fillOpacity="0.12"
+            className={isIdle ? 'animate-kenny-idle-shadow' : undefined}
+          />
 
           {/* Scrolling floor track (moves when Kenny is running, freezes when stopped) */}
           <line
@@ -136,15 +278,16 @@ export function KennyRobotAnimation({
             y1="86"
             x2="150"
             y2="86"
-            stroke="#94a3b8"
+            stroke={needsDebugging ? '#d97706' : '#94a3b8'}
+            strokeOpacity={needsDebugging ? 0.45 : 1}
             strokeWidth="1.6"
             strokeDasharray="10 8"
             strokeLinecap="round"
-            className={isMoving ? 'animate-kenny-road' : undefined}
+            className={isDriving ? 'animate-kenny-road' : undefined}
           />
 
           {/* Speed streaks behind Kenny when driving */}
-          {isMoving && (
+          {isDriving && (
             <g>
               <line
                 x1="34"
@@ -180,11 +323,11 @@ export function KennyRobotAnimation({
           )}
 
           {/* Far-side wheels (rear-left & front-left) — visible slightly offset so all 4 wheels show */}
-          <WheelSvg cx={63} cy={73} r={9.5} spinning={isMoving} farSide />
-          <WheelSvg cx={107} cy={73} r={9.5} spinning={isMoving} farSide />
+          <WheelSvg cx={63} cy={73} r={9.5} spinning={isDriving} farSide />
+          <WheelSvg cx={107} cy={73} r={9.5} spinning={isDriving} farSide />
 
           {/* Animated Chassis + Tall Upright Creeper-Like Robotic Body */}
-          <g className={isMoving ? 'animate-kenny-bounce' : undefined}>
+          <g className={bodyAnimClass}>
             {/* Lower 4WD drivetrain deck */}
             <rect
               x="49"
@@ -197,9 +340,17 @@ export function KennyRobotAnimation({
               strokeWidth="1.4"
             />
             {/* Drivetrain accent strip */}
-            <rect x="55" y="66.5" width="54" height="3.2" rx="1.6" fill="#10b981" fillOpacity="0.85" />
+            <rect
+              x="55"
+              y="66.5"
+              width="54"
+              height="3.2"
+              rx="1.6"
+              fill={needsDebugging ? '#f59e0b' : '#10b981'}
+              fillOpacity="0.85"
+            />
 
-            {/* Tall upright boxy torso (creeper-proportioned robot bin body, not a literal creeper) */}
+            {/* Tall upright boxy torso (creeper-proportioned robot bin body) */}
             <rect
               x="60"
               y="18"
@@ -223,50 +374,149 @@ export function KennyRobotAnimation({
               height="7.5"
               rx="3"
               fill="#0b1c30"
-              stroke="#10b981"
+              stroke={needsDebugging ? '#f59e0b' : '#10b981'}
               strokeWidth="1.2"
             />
+
+            {/* Idle LiDAR radar ping ring */}
+            {isIdle && (
+              <circle
+                cx="81"
+                cy="9"
+                r="3"
+                fill="none"
+                stroke="#00f5d4"
+                className="animate-kenny-lidar-idle"
+              />
+            )}
+
             {/* LiDAR Turret Dome on top of lid */}
-            <rect x="74" y="5.5" width="14" height="7" rx="3" fill="#1e293b" stroke="#00f5d4" strokeWidth="1" />
+            <rect
+              x="74"
+              y="5.5"
+              width="14"
+              height="7"
+              rx="3"
+              fill="#1e293b"
+              stroke={needsDebugging ? '#f59e0b' : '#00f5d4'}
+              strokeWidth="1"
+            />
             <circle
               cx="81"
               cy="9"
               r="2.2"
-              fill={isMoving ? '#00f5d4' : '#6ffbbe'}
-              className={isMoving ? 'animate-pulse' : undefined}
+              fill={needsDebugging ? '#f59e0b' : isDriving ? '#00f5d4' : '#6ffbbe'}
+              className={isDriving || needsDebugging ? 'animate-pulse' : undefined}
             />
 
             {/* Upper Sensor Visor / Friendly Robot Eyes (facing forward/right) */}
             <rect x="72" y="25" width="25" height="10" rx="3" fill="#0b1c30" />
-            <rect
-              x="76"
-              y="28"
-              width="5.5"
-              height="4.2"
-              rx="1.2"
-              fill={isMoving ? '#00f5d4' : '#4edea3'}
-            />
-            <rect
-              x="87"
-              y="28"
-              width="5.5"
-              height="4.2"
-              rx="1.2"
-              fill={isMoving ? '#00f5d4' : '#4edea3'}
-            />
+            {needsDebugging ? (
+              <>
+                {/* Quizzical amber debugging eyes */}
+                <rect x="76" y="27.2" width="5.5" height="5.2" rx="1.4" fill="#fea619" />
+                <rect x="87" y="29.4" width="5.5" height="2.6" rx="1.1" fill="#fea619" />
+              </>
+            ) : (
+              <>
+                <rect
+                  x="76"
+                  y="28"
+                  width="5.5"
+                  height="4.2"
+                  rx="1.2"
+                  fill={isDriving ? '#00f5d4' : '#4edea3'}
+                  className={isIdle ? 'animate-kenny-idle-eye' : undefined}
+                />
+                <rect
+                  x="87"
+                  y="28"
+                  width="5.5"
+                  height="4.2"
+                  rx="1.2"
+                  fill={isDriving ? '#00f5d4' : '#4edea3'}
+                  className={isIdle ? 'animate-kenny-idle-eye' : undefined}
+                />
+              </>
+            )}
 
             {/* Subtle robotic chest grille / status bars */}
-            <rect x="74" y="40" width="21" height="2.4" rx="1.2" fill="#6ffbbe" fillOpacity="0.7" />
-            <rect x="74" y="45" width="16" height="2.4" rx="1.2" fill="#6ffbbe" fillOpacity="0.5" />
-            <rect x="74" y="50" width="12" height="2.4" rx="1.2" fill="#6ffbbe" fillOpacity="0.35" />
+            <rect
+              x="74"
+              y="40"
+              width="21"
+              height="2.4"
+              rx="1.2"
+              fill={needsDebugging ? '#fbbf24' : '#6ffbbe'}
+              fillOpacity="0.7"
+              className={isIdle ? 'animate-kenny-chest-pulse' : undefined}
+            />
+            <rect
+              x="74"
+              y="45"
+              width="16"
+              height="2.4"
+              rx="1.2"
+              fill={needsDebugging ? '#fbbf24' : '#6ffbbe'}
+              fillOpacity="0.5"
+              className={isIdle ? 'animate-kenny-chest-pulse' : undefined}
+            />
+            <rect
+              x="74"
+              y="50"
+              width="12"
+              height="2.4"
+              rx="1.2"
+              fill={needsDebugging ? '#fbbf24' : '#6ffbbe'}
+              fillOpacity="0.35"
+            />
 
             {/* Front bumper sensor LED */}
-            <circle cx="113" cy="68.5" r="2" fill={isMoving ? '#fea619' : '#64748b'} />
+            <circle
+              cx="113"
+              cy="68.5"
+              r="2"
+              fill={needsDebugging ? '#ef4444' : isDriving ? '#fea619' : '#64748b'}
+              className={needsDebugging ? 'animate-pulse' : undefined}
+            />
           </g>
 
           {/* Near-side wheels (rear-right & front-right) — foreground of the 4WD base */}
-          <WheelSvg cx={56} cy={76} r={10.5} spinning={isMoving} />
-          <WheelSvg cx={100} cy={76} r={10.5} spinning={isMoving} />
+          <WheelSvg cx={56} cy={76} r={10.5} spinning={isDriving} />
+          <WheelSvg cx={100} cy={76} r={10.5} spinning={isDriving} />
+
+          {/* Floating Question Mark Badge when a sensor or microcontroller is missing */}
+          {needsDebugging && (
+            <g className="animate-kenny-question">
+              <circle
+                cx="124"
+                cy="21"
+                r="13.5"
+                fill="#f59e0b"
+                fillOpacity="0.18"
+                className="animate-pulse"
+              />
+              <circle
+                cx="124"
+                cy="21"
+                r="10.5"
+                fill="#fef3c7"
+                stroke="#d97706"
+                strokeWidth="1.8"
+              />
+              <text
+                x="124"
+                y="25.5"
+                textAnchor="middle"
+                fill="#b45309"
+                fontSize="14"
+                fontWeight="900"
+                fontFamily="system-ui, sans-serif"
+              >
+                ?
+              </text>
+            </g>
+          )}
         </svg>
       </div>
 
@@ -277,15 +527,19 @@ export function KennyRobotAnimation({
           <span
             className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold tracking-wide uppercase shrink-0 ${badgeClass}`}
           >
-            <span
-              className={`w-1.5 h-1.5 rounded-full ${
-                isMoving
-                  ? 'bg-primary animate-pulse'
-                  : isRoaming && roamPausedForRequest
-                    ? 'bg-secondary-container animate-pulse'
-                    : 'bg-current opacity-60'
-              }`}
-            />
+            {needsDebugging ? (
+              <span className="text-[11px] leading-none font-black">?</span>
+            ) : (
+              <span
+                className={`w-1.5 h-1.5 rounded-full ${
+                  isDriving
+                    ? 'bg-primary animate-pulse'
+                    : isRoaming && roamPausedForRequest
+                      ? 'bg-secondary-container animate-pulse'
+                      : 'bg-current opacity-60'
+                }`}
+              />
+            )}
             {badgeText}
           </span>
         </div>
@@ -293,7 +547,9 @@ export function KennyRobotAnimation({
         <div className="flex items-center gap-2 text-[10px] font-mono text-on-surface-variant/80">
           <span>4-Wheel Drive</span>
           <span>•</span>
-          <span>{isMoving ? 'Motors Active' : 'Motors Idle'}</span>
+          <span className={needsDebugging ? 'text-amber-700 font-bold' : undefined}>
+            {needsDebugging ? 'Check Sensors / MCU' : isDriving ? 'Motors Active' : 'Motors Idle'}
+          </span>
         </div>
       </div>
     </div>
