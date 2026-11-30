@@ -40,6 +40,7 @@ export function App() {
 
   const sentAtRef = useRef<number | null>(null);
   const toastTimerRef = useRef<number | null>(null);
+  const lastMapIdRef = useRef<string | null>(map?.id ?? null);
 
   const connected = networkOnline && apiConnected;
 
@@ -86,6 +87,7 @@ export function App() {
     loadInitial();
     const unsubscribe = subscribeEvents({
       onConnected: ({ map: m, state: s }) => {
+        lastMapIdRef.current = m.id;
         setMap(m);
         setState(s);
         setApiConnected(true);
@@ -95,8 +97,12 @@ export function App() {
         setApiConnected(true);
       },
       onMap: (m) => {
+        const isNewMap = lastMapIdRef.current !== m.id;
+        lastMapIdRef.current = m.id;
         setMap(m);
-        showToast(`Synced map: ${m.name}`);
+        if (isNewMap) {
+          showToast(`Synced map: ${m.name}`);
+        }
       },
       onGoalSynced: ({ goal, state: s }) => {
         setState(s);
