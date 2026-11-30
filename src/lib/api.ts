@@ -11,18 +11,19 @@ import {
 } from './offlineStore';
 
 const REQUEST_TIMEOUT_MS = 12000;
+const DEFAULT_API_BASE = 'https://kenny-new-api.onrender.com/api';
 
 export function getApiBase(): string {
   const custom = localStorage.getItem('kenny_api_base');
   if (custom && custom.trim()) {
     return custom.trim().replace(/\/+$/, '');
   }
-  return '/api';
+  return DEFAULT_API_BASE;
 }
 
 export function setApiBase(url: string) {
   const cleaned = url.trim().replace(/\/+$/, '');
-  if (!cleaned || cleaned === '/api') {
+  if (!cleaned || cleaned === DEFAULT_API_BASE) {
     localStorage.removeItem('kenny_api_base');
   } else {
     localStorage.setItem('kenny_api_base', cleaned);

@@ -292,7 +292,7 @@ export function SettingsScreen({
               if (e.key === 'Enter') handleSaveApiUrl();
             }}
             aria-label="Base Robot API URL"
-            placeholder="https://kenny-nav-api.onrender.com/api"
+            placeholder="https://kenny-new-api.onrender.com/api"
             className="bg-transparent font-mono text-[13px] text-on-surface w-full focus:outline-none truncate"
           />
           <button
