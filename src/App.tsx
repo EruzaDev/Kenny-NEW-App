@@ -183,7 +183,7 @@ export function App() {
   }, [connected, state?.status, state?.activeGoal?.id, showToast]);
 
   const dispatchGoal = useCallback(
-    async (pose: Pose2D, label: string) => {
+    async (pose: Pose2D, label: string, returnToBase = false) => {
       setSending(true);
       sentAtRef.current = performance.now();
       try {
@@ -192,6 +192,7 @@ export function App() {
           y: pose.y,
           yaw: pose.yaw,
           label: label.trim() || 'Pinpoint Goal',
+          returnToBase,
         });
         setState(result.state);
         setApiConnected(!result.offline);
@@ -227,14 +228,15 @@ export function App() {
   }, [draftPin, pinLabel, dispatchGoal]);
 
   const handleSendToDock = useCallback(() => {
+    const isRos = map?.coordinateFrame === 'ros';
     const dock = state?.waypoints.find((w) => w.category === 'dock') ?? {
-      x: 1.5,
-      y: 7.8,
+      x: isRos ? 0 : 1.5,
+      y: isRos ? 0 : 7.8,
       yaw: 0,
       name: 'Base Dock',
     };
-    dispatchGoal({ x: dock.x, y: dock.y, yaw: dock.yaw }, dock.name);
-  }, [state, dispatchGoal]);
+    dispatchGoal({ x: dock.x, y: dock.y, yaw: dock.yaw }, dock.name, isRos);
+  }, [state, map, dispatchGoal]);
 
   const handleTargetWaypoint = useCallback(
     (wp: Waypoint) => {

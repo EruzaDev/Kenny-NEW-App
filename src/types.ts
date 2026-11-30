@@ -4,6 +4,11 @@ export interface Pose2D {
   yaw: number; // radians
 }
 
+export interface Point2D {
+  x: number;
+  y: number;
+}
+
 export interface MapRoom {
   id: string;
   name: string;
@@ -11,6 +16,10 @@ export interface MapRoom {
   y: number;
   w: number;
   h: number;
+  points?: Point2D[]; // architectural room polygon vertices in map meters
+  centerX?: number;
+  centerY?: number;
+  areaSqm?: number;
 }
 
 export interface MapObstacle {
@@ -19,6 +28,15 @@ export interface MapObstacle {
   w: number;
   h: number;
   label?: string;
+  points?: Point2D[];
+}
+
+export interface WallSegment {
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+  thickness?: number;
 }
 
 export interface SavedMap {
@@ -28,10 +46,12 @@ export interface SavedMap {
   widthMeters: number;
   heightMeters: number;
   origin: [number, number, number];
+  coordinateFrame?: 'ros' | 'screen';
   updatedAt: string;
   imageDataUrl?: string | null;
   rooms: MapRoom[];
   walls: MapObstacle[];
+  wallSegments?: WallSegment[];
   obstacles: MapObstacle[];
 }
 
@@ -71,6 +91,10 @@ export interface SyncLogEntry {
 export interface KennyState {
   robotName: string;
   online: boolean;
+  robotConnected?: boolean;
+  armed?: boolean;
+  navState?: string;
+  navDetail?: string;
   battery: number;
   status: 'idle' | 'navigating' | 'reached' | 'canceled';
   pose: Pose2D;

@@ -123,8 +123,11 @@ export function buildOfflineGoal(
   map: SavedMap,
   payload: { x: number; y: number; yaw: number; label: string; deviceId: string }
 ): { goal: NavGoal; state: KennyState } {
-  const clampedX = Number(Math.max(0.45, Math.min(map.widthMeters - 0.45, payload.x)).toFixed(2));
-  const clampedY = Number(Math.max(0.45, Math.min(map.heightMeters - 0.45, payload.y)).toFixed(2));
+  const ox = map.origin?.[0] ?? 0;
+  const oy = map.origin?.[1] ?? 0;
+  const margin = Math.min(0.25, map.widthMeters * 0.05, map.heightMeters * 0.05);
+  const clampedX = Number(Math.max(ox + margin, Math.min(ox + map.widthMeters - margin, payload.x)).toFixed(2));
+  const clampedY = Number(Math.max(oy + margin, Math.min(oy + map.heightMeters - margin, payload.y)).toFixed(2));
   const dist = Number(Math.hypot(clampedX - currentState.pose.x, clampedY - currentState.pose.y).toFixed(2));
   const now = new Date().toISOString();
 

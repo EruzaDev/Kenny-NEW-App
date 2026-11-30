@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import { getApiBase, setApiBase } from '../lib/api';
+import { getApiBase, getApiToken, setApiBase, setApiToken } from '../lib/api';
 import type { KennyState, SavedMap } from '../types';
 
 interface SettingsScreenProps {
@@ -40,8 +40,9 @@ export function SettingsScreen({
   onUploadMapFile,
   onNotify,
 }: SettingsScreenProps) {
-  const [protocol, setProtocol] = useState<Protocol>('WSS');
+  const [protocol, setProtocol] = useState<Protocol>('REST');
   const [apiUrl, setApiUrl] = useState<string>(() => getApiBase());
+  const [authToken, setAuthToken] = useState<string>(() => getApiToken());
   const [showToken, setShowToken] = useState(false);
   const [logFilter, setLogFilter] = useState<LogFilter>('all');
   const [pingMs, setPingMs] = useState<number>(latencyMs ?? 18);
@@ -73,7 +74,6 @@ export function SettingsScreen({
   ]);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const authToken = 'kny_live_89f02931a7bc882e88a09cfb';
 
   const appendFrame = (
     category: 'api' | 'raw' | 'errors',
@@ -147,9 +147,10 @@ export function SettingsScreen({
 
   const handleSaveApiUrl = () => {
     setApiBase(apiUrl);
+    setApiToken(authToken);
     onApiBaseChanged();
     appendFrame('api', 'CFG', `Base API URL updated -> ${getApiBase()}`, 'text-primary-fixed');
-    onNotify('API endpoint saved & reconnecting');
+    onNotify('API endpoint & token saved');
   };
 
   const handleCopy = (value: string, label: string) => {
@@ -291,7 +292,7 @@ export function SettingsScreen({
               if (e.key === 'Enter') handleSaveApiUrl();
             }}
             aria-label="Base Robot API URL"
-            placeholder="/api or http://192.168.1.145:3001/api"
+            placeholder="https://kenny-nav-api.onrender.com/api"
             className="bg-transparent font-mono text-[13px] text-on-surface w-full focus:outline-none truncate"
           />
           <button
@@ -317,8 +318,13 @@ export function SettingsScreen({
           <span className="material-symbols-outlined text-outline text-[18px]">key</span>
           <input
             type={showToken ? 'text' : 'password'}
-            readOnly
             value={authToken}
+            onChange={(e) => setAuthToken(e.target.value)}
+            onBlur={handleSaveApiUrl}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') handleSaveApiUrl();
+            }}
+            placeholder="Optional KENNY_API_TOKEN"
             aria-label="Bearer Auth Token"
             className="bg-transparent font-mono text-[13px] text-on-surface w-full focus:outline-none truncate"
           />

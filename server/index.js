@@ -1,14 +1,43 @@
 import express from 'express';
 import cors from 'cors';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const DIST_DIR = path.resolve(__dirname, '../dist');
 
 const app = express();
 const PORT = Number(process.env.PORT) || 3001;
+const API_TOKEN = (process.env.KENNY_API_TOKEN || '').trim();
+const ALLOW_SIMULATION = (process.env.ALLOW_SIMULATION || 'true').toLowerCase() !== 'false';
+const ROBOT_ONLINE_TTL_MS = Number(process.env.ROBOT_ONLINE_TTL_MS) || 15000;
 
 app.use(cors());
 app.use(express.json({ limit: '15mb' }));
 
 // ============================================================================
-// Kenny's Saved SLAM Map (16m x 12m indoor occupancy layout, 0.05 m/px ROS spec)
+// Optional Bearer Token Auth (enabled only when KENNY_API_TOKEN env var is set)
+// ============================================================================
+function requireAuth(req, res, next) {
+  if (!API_TOKEN) return next();
+  if (req.path === '/health') return next();
+  const authHeader = req.headers.authorization || '';
+  const bearer = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+  const headerToken = (req.headers['x-kenny-token'] || '').toString().trim();
+  const queryToken = (req.query.token || '').toString().trim();
+  const provided = bearer || headerToken || queryToken;
+  if (provided !== API_TOKEN) {
+    return res.status(401).json({ error: 'Unauthorized: invalid or missing API token' });
+  }
+  return next();
+}
+
+app.use('/api', requireAuth);
+
+// ============================================================================
+// Kenny's Saved / Synced Room-Like Map
 // ============================================================================
 let savedMap = {
   id: 'kenny-home-slam-v2',
@@ -17,6 +46,7 @@ let savedMap = {
   widthMeters: 16,
   heightMeters: 12,
   origin: [0, 0, 0],
+  coordinateFrame: 'screen',
   updatedAt: new Date().toISOString(),
   imageDataUrl: null,
   rooms: [
@@ -26,29 +56,23 @@ let savedMap = {
     { id: 'studio', name: 'Kenny Lab', x: 0.4, y: 9.0, w: 7.4, h: 2.6 },
     { id: 'bedroom', name: 'Bedroom', x: 8.1, y: 9.0, w: 7.5, h: 2.6 },
   ],
-  // Outer walls + interior partitions with doorways
   walls: [
-    // Perimeter
     { x: 0, y: 0, w: 16, h: 0.35 },
     { x: 0, y: 11.65, w: 16, h: 0.35 },
     { x: 0, y: 0, w: 0.35, h: 12 },
     { x: 15.65, y: 0, w: 0.35, h: 12 },
-    // Living <-> Kitchen wall (with doorway gap y: 3.4..5.2)
     { x: 7.8, y: 0.35, w: 0.3, h: 3.05 },
     { x: 7.8, y: 5.2, w: 0.3, h: 1.7 },
-    // Living <-> Corridor wall (doorway x: 3.2..5.0)
     { x: 0.35, y: 6.6, w: 2.85, h: 0.3 },
     { x: 5.0, y: 6.6, w: 3.1, h: 0.3 },
-    // Kitchen <-> Corridor wall (doorway x: 10.8..12.8)
     { x: 8.1, y: 5.6, w: 2.7, h: 0.3 },
     { x: 12.8, y: 5.6, w: 2.85, h: 0.3 },
-    // Corridor <-> Lab & Bedroom wall (doorways x: 2.2..3.8 and x: 10.6..12.2)
     { x: 0.35, y: 8.7, w: 1.85, h: 0.3 },
     { x: 3.8, y: 8.7, w: 6.8, h: 0.3 },
     { x: 12.2, y: 8.7, w: 3.45, h: 0.3 },
-    // Lab <-> Bedroom divider
     { x: 7.8, y: 9.0, w: 0.3, h: 2.65 },
   ],
+  wallSegments: [],
   obstacles: [
     { x: 1.4, y: 1.4, w: 2.6, h: 1.2, label: 'Sofa' },
     { x: 2.2, y: 3.6, w: 1.8, h: 1.0, label: 'Coffee Table' },
@@ -59,11 +83,22 @@ let savedMap = {
 };
 
 // ============================================================================
-// Live Robot State & Sync Log
+// Live Robot State, Command Queue & Sync Log
 // ============================================================================
+let robotLastSeenMs = 0;
+let pendingCommands = [];
+
+function isRobotConnected() {
+  return robotLastSeenMs > 0 && Date.now() - robotLastSeenMs <= ROBOT_ONLINE_TTL_MS;
+}
+
 let state = {
   robotName: 'Kenny-01',
   online: true,
+  robotConnected: false,
+  armed: false,
+  navState: 'IDLE',
+  navDetail: '',
   battery: 88,
   status: 'idle',
   pose: { x: 1.6, y: 7.8, yaw: 0 },
@@ -84,13 +119,20 @@ let state = {
       id: 'init-1',
       timestamp: new Date().toISOString(),
       direction: 'inbound',
-      title: 'Map synced from Kenny',
-      detail: 'Loaded Kenny_Home_Floor1.yaml (16m × 12m @ 5cm/px)',
-      status: 'ok',
+      title: 'Sync API ready',
+      detail: 'Waiting for Kenny Pi5 bridge or demo goal',
+      status: 'info',
     },
   ],
   lastUpdatedAt: new Date().toISOString(),
 };
+
+function currentStatePayload() {
+  return {
+    ...state,
+    robotConnected: isRobotConnected(),
+  };
+}
 
 function addLog(direction, title, detail, status = 'ok') {
   const entry = {
@@ -101,21 +143,54 @@ function addLog(direction, title, detail, status = 'ok') {
     detail,
     status,
   };
-  state.syncLog = [entry, ...state.syncLog].slice(0, 25);
+  state.syncLog = [entry, ...state.syncLog].slice(0, 30);
   return entry;
 }
 
+function enqueueRobotCommand(cmd) {
+  const full = {
+    id: `cmd-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    createdAt: new Date().toISOString(),
+    ...cmd,
+  };
+  // Replace older unacked navigation commands so only the newest goal/cancel executes
+  if (full.type === 'goal' || full.type === 'return_to_base' || full.type === 'cancel') {
+    pendingCommands = pendingCommands.filter(
+      (c) => c.type !== 'goal' && c.type !== 'return_to_base' && c.type !== 'cancel'
+    );
+  }
+  pendingCommands.push(full);
+  return full;
+}
+
 // ============================================================================
-// Simple Grid A* Path Planner on the Saved Map
+// Coordinate Bounds & Simple Grid A* Path Planner (for demo/fallback mode)
 // ============================================================================
-const GRID_STEP = 0.4; // 40cm planning grid
+const GRID_STEP = 0.4;
 const ROBOT_RADIUS = 0.28;
 
+function clampToMap(x, y) {
+  const ox = Array.isArray(savedMap.origin) ? Number(savedMap.origin[0]) || 0 : 0;
+  const oy = Array.isArray(savedMap.origin) ? Number(savedMap.origin[1]) || 0 : 0;
+  const margin = Math.min(0.25, savedMap.widthMeters * 0.05, savedMap.heightMeters * 0.05);
+  return {
+    x: Number(Math.max(ox + margin, Math.min(ox + savedMap.widthMeters - margin, x)).toFixed(3)),
+    y: Number(Math.max(oy + margin, Math.min(oy + savedMap.heightMeters - margin, y)).toFixed(3)),
+  };
+}
+
 function isBlocked(x, y) {
-  if (x < 0.45 || x > savedMap.widthMeters - 0.45 || y < 0.45 || y > savedMap.heightMeters - 0.45) {
+  const ox = Array.isArray(savedMap.origin) ? Number(savedMap.origin[0]) || 0 : 0;
+  const oy = Array.isArray(savedMap.origin) ? Number(savedMap.origin[1]) || 0 : 0;
+  if (
+    x < ox + 0.3 ||
+    x > ox + savedMap.widthMeters - 0.3 ||
+    y < oy + 0.3 ||
+    y > oy + savedMap.heightMeters - 0.3
+  ) {
     return true;
   }
-  const boxes = [...savedMap.walls, ...savedMap.obstacles];
+  const boxes = [...(savedMap.walls || []), ...(savedMap.obstacles || [])];
   for (const b of boxes) {
     if (
       x >= b.x - ROBOT_RADIUS &&
@@ -130,6 +205,14 @@ function isBlocked(x, y) {
 }
 
 function computePath(start, goal) {
+  if (savedMap.coordinateFrame === 'ros') {
+    // Real Pi5 computes its own obstacle-aware A* on the live OccupancyGrid
+    return [
+      { x: start.x, y: start.y },
+      { x: goal.x, y: goal.y },
+    ];
+  }
+
   const cols = Math.ceil(savedMap.widthMeters / GRID_STEP);
   const rows = Math.ceil(savedMap.heightMeters / GRID_STEP);
 
@@ -204,7 +287,6 @@ function computePath(start, goal) {
   }
 
   if (!found) {
-    // Fallback direct line if goal is inside a tight spot or custom uploaded map
     return [
       { x: start.x, y: start.y },
       { x: goal.x, y: goal.y },
@@ -231,29 +313,36 @@ function pathLength(pts) {
 }
 
 // ============================================================================
-// Server-Sent Events (SSE) for Real-Time Goal Sync Back to Device
+// Server-Sent Events (SSE) for Real-Time Sync to App Devices
 // ============================================================================
 const clients = new Set();
 
 function broadcast(event, data) {
   const payload = `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
   for (const res of clients) {
-    res.write(payload);
+    try {
+      res.write(payload);
+    } catch {
+      clients.delete(res);
+    }
   }
 }
 
 // ============================================================================
-// Simulated Kenny Navigation Loop (moves Kenny smoothly along plannedPath)
+// Fallback Demo Simulator (ONLY runs when no real Pi5 robot is connected)
 // ============================================================================
 let pathIndex = 1;
 let totalGoalDistance = 0;
 
 setInterval(() => {
+  if (!ALLOW_SIMULATION || isRobotConnected()) {
+    return;
+  }
   if (state.status !== 'navigating' || !state.activeGoal || state.plannedPath.length < 2) {
     return;
   }
 
-  const speed = 0.16; // meters per 100ms tick (~1.6 m/s)
+  const speed = 0.16;
   const target = state.plannedPath[pathIndex];
   if (!target) return;
 
@@ -275,12 +364,13 @@ setInterval(() => {
       state.lastUpdatedAt = new Date().toISOString();
       addLog(
         'robot',
-        'Kenny reached set goal',
+        'Kenny reached set goal (demo)',
         `Arrived at ${state.activeGoal.label} (${state.activeGoal.x.toFixed(2)}m, ${state.activeGoal.y.toFixed(2)}m)`,
         'ok'
       );
-      broadcast('goal_reached', state);
-      broadcast('state', state);
+      const snap = currentStatePayload();
+      broadcast('goal_reached', snap);
+      broadcast('state', snap);
       return;
     }
   } else {
@@ -295,18 +385,23 @@ setInterval(() => {
   state.progress =
     totalGoalDistance > 0 ? Number(Math.max(0, Math.min(0.99, 1 - rem / totalGoalDistance)).toFixed(3)) : 0;
   state.lastUpdatedAt = new Date().toISOString();
-  broadcast('state', state);
+  broadcast('state', currentStatePayload());
 }, 100);
 
 // ============================================================================
-// REST API Endpoints
+// REST API Endpoints (App <-> Render Cloud)
 // ============================================================================
 app.get('/api/health', (_req, res) => {
   res.json({
     ok: true,
     robot: state.robotName,
+    robotConnected: isRobotConnected(),
+    robotLastSeenAt: robotLastSeenMs ? new Date(robotLastSeenMs).toISOString() : null,
     mapId: savedMap.id,
     connectedClients: clients.size,
+    pendingCommands: pendingCommands.length,
+    simulationMode: ALLOW_SIMULATION && !isRobotConnected(),
+    authRequired: Boolean(API_TOKEN),
     timestamp: new Date().toISOString(),
   });
 });
@@ -316,28 +411,44 @@ app.get('/api/map', (_req, res) => {
 });
 
 app.post('/api/map', (req, res) => {
-  const { name, resolution, widthMeters, heightMeters, imageDataUrl } = req.body || {};
+  const body = req.body || {};
   savedMap = {
     ...savedMap,
-    id: `custom-map-${Date.now()}`,
-    name: name || 'Custom_Saved_Map.yaml',
-    resolution: Number(resolution) || 0.05,
-    widthMeters: Number(widthMeters) || savedMap.widthMeters,
-    heightMeters: Number(heightMeters) || savedMap.heightMeters,
-    imageDataUrl: imageDataUrl ?? savedMap.imageDataUrl,
-    walls: imageDataUrl ? [] : savedMap.walls,
-    obstacles: imageDataUrl ? [] : savedMap.obstacles,
-    rooms: imageDataUrl ? [] : savedMap.rooms,
+    id: body.id || `custom-map-${Date.now()}`,
+    name: body.name || 'Custom_Saved_Map.yaml',
+    resolution: Number(body.resolution) || 0.05,
+    widthMeters: Number(body.widthMeters) || savedMap.widthMeters,
+    heightMeters: Number(body.heightMeters) || savedMap.heightMeters,
+    origin: Array.isArray(body.origin) ? body.origin : savedMap.origin,
+    coordinateFrame: body.coordinateFrame || savedMap.coordinateFrame || 'screen',
+    imageDataUrl: body.imageDataUrl !== undefined ? body.imageDataUrl : savedMap.imageDataUrl,
+    rooms: Array.isArray(body.rooms) ? body.rooms : body.imageDataUrl ? [] : savedMap.rooms,
+    walls: Array.isArray(body.walls) ? body.walls : body.imageDataUrl ? [] : savedMap.walls,
+    wallSegments: Array.isArray(body.wallSegments)
+      ? body.wallSegments
+      : body.imageDataUrl
+        ? []
+        : savedMap.wallSegments || [],
+    obstacles: Array.isArray(body.obstacles)
+      ? body.obstacles
+      : body.imageDataUrl
+        ? []
+        : savedMap.obstacles,
     updatedAt: new Date().toISOString(),
   };
-  addLog('inbound', 'Saved map updated', `Synced ${savedMap.name} (${savedMap.widthMeters}m × ${savedMap.heightMeters}m)`, 'ok');
+  addLog(
+    'inbound',
+    'Saved map updated',
+    `Synced ${savedMap.name} (${savedMap.widthMeters.toFixed(1)}m × ${savedMap.heightMeters.toFixed(1)}m)`,
+    'ok'
+  );
   broadcast('map', savedMap);
-  broadcast('state', state);
+  broadcast('state', currentStatePayload());
   res.json(savedMap);
 });
 
 app.get('/api/state', (_req, res) => {
-  res.json(state);
+  res.json(currentStatePayload());
 });
 
 app.post('/api/user-pose', (req, res) => {
@@ -345,42 +456,52 @@ app.post('/api/user-pose', (req, res) => {
   if (typeof x !== 'number' || typeof y !== 'number') {
     return res.status(400).json({ error: 'x and y must be numbers' });
   }
+  const clamped = clampToMap(x, y);
   state.userPose = {
-    x: Number(Math.max(0.5, Math.min(savedMap.widthMeters - 0.5, x)).toFixed(2)),
-    y: Number(Math.max(0.5, Math.min(savedMap.heightMeters - 0.5, y)).toFixed(2)),
+    x: clamped.x,
+    y: clamped.y,
     yaw: Number(yaw),
   };
   state.lastUpdatedAt = new Date().toISOString();
-  broadcast('state', state);
+  broadcast('state', currentStatePayload());
   return res.json(state.userPose);
 });
 
 app.post('/api/goal', (req, res) => {
-  const { x, y, yaw = 0, label = 'Pinpoint Goal', deviceId = 'This Device' } = req.body || {};
+  const {
+    x,
+    y,
+    yaw = 0,
+    label = 'Pinpoint Goal',
+    deviceId = 'This Device',
+    returnToBase = false,
+  } = req.body || {};
 
   if (typeof x !== 'number' || typeof y !== 'number') {
     return res.status(400).json({ error: 'x and y coordinates are required' });
   }
 
-  const clampedX = Number(Math.max(0.45, Math.min(savedMap.widthMeters - 0.45, x)).toFixed(2));
-  const clampedY = Number(Math.max(0.45, Math.min(savedMap.heightMeters - 0.45, y)).toFixed(2));
+  const clamped = returnToBase && savedMap.coordinateFrame === 'ros'
+    ? { x: 0, y: 0 }
+    : clampToMap(x, y);
   const clampedYaw = Number(Number(yaw || 0).toFixed(3));
-
   const now = new Date().toISOString();
-  const path = computePath(state.pose, { x: clampedX, y: clampedY });
+  const realRobot = isRobotConnected();
+
+  const path = computePath(state.pose, clamped);
   totalGoalDistance = pathLength(path);
   pathIndex = 1;
 
   const goal = {
     id: `goal-${Date.now()}`,
-    x: clampedX,
-    y: clampedY,
+    x: clamped.x,
+    y: clamped.y,
     yaw: clampedYaw,
     label,
     sourceDevice: deviceId,
     createdAt: now,
-    syncedBackAt: new Date().toISOString(),
-    status: 'navigating',
+    syncedBackAt: now,
+    status: realRobot ? 'pending' : 'navigating',
     distanceMeters: Number(totalGoalDistance.toFixed(2)),
   };
 
@@ -389,29 +510,42 @@ app.post('/api/goal', (req, res) => {
   state.status = 'navigating';
   state.progress = 0;
   state.remainingMeters = Number(totalGoalDistance.toFixed(2));
-  state.lastUpdatedAt = goal.syncedBackAt;
+  state.navDetail = realRobot ? `Dispatching "${label}" to Kenny Pi5…` : `Navigating to "${label}"`;
+  state.lastUpdatedAt = now;
 
-  addLog(
-    'outbound',
-    'Goal received by API',
-    `Pinpoint "${label}" (${clampedX}m, ${clampedY}m) from ${deviceId}`,
-    'info'
-  );
-  addLog(
-    'inbound',
-    'Synced back to device & Kenny',
-    `Kenny locked goal (${totalGoalDistance.toFixed(1)}m path) and started navigating`,
-    'ok'
-  );
+  if (realRobot) {
+    enqueueRobotCommand({
+      type: returnToBase ? 'return_to_base' : 'goal',
+      goalId: goal.id,
+      x: clamped.x,
+      y: clamped.y,
+      yaw: clampedYaw,
+      label,
+    });
+    addLog(
+      'outbound',
+      'Goal queued for Kenny',
+      `"${label}" (${clamped.x.toFixed(2)}m, ${clamped.y.toFixed(2)}m) from ${deviceId}`,
+      'info'
+    );
+  } else {
+    addLog(
+      'outbound',
+      'Goal received by API',
+      `Pinpoint "${label}" (${clamped.x.toFixed(2)}m, ${clamped.y.toFixed(2)}m) — ${ALLOW_SIMULATION ? 'demo mode' : 'waiting for Kenny'}`,
+      ALLOW_SIMULATION ? 'info' : 'warn'
+    );
+  }
 
-  // Echo confirmed goal back to this device & all connected subscribers
-  broadcast('goal_synced', { goal, state });
-  broadcast('state', state);
+  const snap = currentStatePayload();
+  broadcast('goal_synced', { goal, state: snap });
+  broadcast('state', snap);
 
   return res.status(201).json({
     ok: true,
     goal,
-    state,
+    state: snap,
+    dispatchedToRobot: realRobot,
   });
 });
 
@@ -422,10 +556,17 @@ app.delete('/api/goal', (_req, res) => {
   state.status = 'canceled';
   state.plannedPath = [];
   state.remainingMeters = 0;
+  state.navDetail = 'Stopped by user';
   state.lastUpdatedAt = new Date().toISOString();
-  addLog('robot', 'Navigation goal canceled', 'Kenny stopped and cleared active goal', 'warn');
-  broadcast('state', state);
-  res.json({ ok: true, state });
+
+  if (isRobotConnected()) {
+    enqueueRobotCommand({ type: 'cancel' });
+  }
+  addLog('robot', 'Navigation goal canceled', 'Kenny stop command issued', 'warn');
+
+  const snap = currentStatePayload();
+  broadcast('state', snap);
+  res.json({ ok: true, state: snap });
 });
 
 app.post('/api/waypoints', (req, res) => {
@@ -443,27 +584,230 @@ app.post('/api/waypoints', (req, res) => {
   };
   state.waypoints = [...state.waypoints, wp];
   addLog('outbound', 'Waypoint saved', `Saved "${wp.name}" at (${wp.x}m, ${wp.y}m)`, 'info');
-  broadcast('state', state);
+  broadcast('state', currentStatePayload());
   res.status(201).json(wp);
 });
 
 app.delete('/api/waypoints/:id', (req, res) => {
   state.waypoints = state.waypoints.filter((w) => w.id !== req.params.id);
-  broadcast('state', state);
+  broadcast('state', currentStatePayload());
   res.json({ ok: true });
+});
+
+// ============================================================================
+// Robot Bridge Endpoints (Kenny Pi5 <-> Render Cloud)
+// ============================================================================
+app.post('/api/robot/map', (req, res) => {
+  const body = req.body || {};
+  const wasConnected = isRobotConnected();
+  robotLastSeenMs = Date.now();
+
+  if (
+    typeof body.widthMeters !== 'number' ||
+    typeof body.heightMeters !== 'number' ||
+    body.widthMeters <= 0 ||
+    body.heightMeters <= 0
+  ) {
+    return res.status(400).json({ error: 'widthMeters and heightMeters must be positive numbers' });
+  }
+
+  savedMap = {
+    id: body.id || `kenny-slam-${Date.now()}`,
+    name: body.name || 'Kenny_Live_Room_Map',
+    resolution: Number(body.resolution) || 0.05,
+    widthMeters: Number(body.widthMeters),
+    heightMeters: Number(body.heightMeters),
+    origin: Array.isArray(body.origin) && body.origin.length >= 2
+      ? [Number(body.origin[0]), Number(body.origin[1]), Number(body.origin[2] || 0)]
+      : [0, 0, 0],
+    coordinateFrame: body.coordinateFrame || 'ros',
+    updatedAt: new Date().toISOString(),
+    imageDataUrl: null,
+    rooms: Array.isArray(body.rooms) ? body.rooms : [],
+    walls: Array.isArray(body.walls) ? body.walls : [],
+    wallSegments: Array.isArray(body.wallSegments) ? body.wallSegments : [],
+    obstacles: Array.isArray(body.obstacles) ? body.obstacles : [],
+  };
+
+  if (Array.isArray(body.waypoints) && body.waypoints.length > 0) {
+    state.waypoints = body.waypoints;
+  } else if (savedMap.coordinateFrame === 'ros') {
+    // Ensure Base Dock is at ROS origin (0, 0, 0) plus detected room centers
+    const roomWaypoints = savedMap.rooms.slice(0, 4).map((r, idx) => ({
+      id: `wp-room-${r.id || idx}`,
+      name: r.name || `Room ${idx + 1}`,
+      x: Number((r.centerX ?? (r.x + r.w / 2)).toFixed(2)),
+      y: Number((r.centerY ?? (r.y + r.h / 2)).toFixed(2)),
+      yaw: 0,
+      category: 'room',
+    }));
+    state.waypoints = [
+      { id: 'wp-dock', name: 'Base Dock', x: 0, y: 0, yaw: 0, category: 'dock' },
+      ...roomWaypoints,
+    ];
+  }
+
+  state.lastUpdatedAt = savedMap.updatedAt;
+  if (!wasConnected) {
+    addLog('robot', 'Kenny Pi5 connected', 'Live room-map sync bridge is online', 'ok');
+  }
+  addLog(
+    'inbound',
+    'Room map synced from Kenny',
+    `${savedMap.name}: ${savedMap.rooms.length} room(s), ${(savedMap.wallSegments?.length || savedMap.walls?.length || 0)} walls (${savedMap.widthMeters.toFixed(1)}m × ${savedMap.heightMeters.toFixed(1)}m)`,
+    'ok'
+  );
+
+  broadcast('map', savedMap);
+  broadcast('state', currentStatePayload());
+
+  return res.json({
+    ok: true,
+    mapId: savedMap.id,
+    commands: pendingCommands,
+  });
+});
+
+app.post('/api/robot/state', (req, res) => {
+  const body = req.body || {};
+  const wasConnected = isRobotConnected();
+  robotLastSeenMs = Date.now();
+
+  if (body.robotName) state.robotName = String(body.robotName);
+  if (typeof body.battery === 'number') state.battery = Math.max(0, Math.min(100, Math.round(body.battery)));
+  if (typeof body.armed === 'boolean') state.armed = body.armed;
+  if (typeof body.navState === 'string') state.navState = body.navState;
+  if (typeof body.navDetail === 'string') state.navDetail = body.navDetail;
+
+  if (body.pose && typeof body.pose.x === 'number' && typeof body.pose.y === 'number') {
+    state.pose = {
+      x: Number(body.pose.x.toFixed(3)),
+      y: Number(body.pose.y.toFixed(3)),
+      yaw: Number((body.pose.yaw || 0).toFixed(3)),
+    };
+  }
+
+  if (Array.isArray(body.plannedPath)) {
+    state.plannedPath = body.plannedPath
+      .filter((p) => p && typeof p.x === 'number' && typeof p.y === 'number')
+      .map((p) => ({ x: Number(p.x.toFixed(3)), y: Number(p.y.toFixed(3)) }));
+  }
+
+  if (typeof body.remainingMeters === 'number') {
+    state.remainingMeters = Number(Math.max(0, body.remainingMeters).toFixed(2));
+  }
+  if (typeof body.progress === 'number') {
+    state.progress = Number(Math.max(0, Math.min(1, body.progress)).toFixed(3));
+  }
+
+  const prevStatus = state.status;
+  if (typeof body.status === 'string' && ['idle', 'navigating', 'reached', 'canceled'].includes(body.status)) {
+    state.status = body.status;
+  }
+
+  if (state.activeGoal) {
+    if (state.status === 'navigating') {
+      state.activeGoal.status = 'navigating';
+    } else if (state.status === 'reached') {
+      state.activeGoal.status = 'reached';
+      state.progress = 1;
+      state.remainingMeters = 0;
+    } else if (state.status === 'canceled') {
+      state.activeGoal.status = 'canceled';
+    }
+  }
+
+  if (!wasConnected) {
+    addLog('robot', 'Kenny Pi5 online', 'Live telemetry & goal relay connected', 'ok');
+  }
+
+  if (prevStatus === 'navigating' && state.status === 'reached' && state.activeGoal) {
+    addLog(
+      'robot',
+      'Kenny reached set goal',
+      state.navDetail || `Arrived at ${state.activeGoal.label} (${state.activeGoal.x.toFixed(2)}m, ${state.activeGoal.y.toFixed(2)}m)`,
+      'ok'
+    );
+    state.lastUpdatedAt = new Date().toISOString();
+    const snap = currentStatePayload();
+    broadcast('goal_reached', snap);
+    broadcast('state', snap);
+  } else {
+    state.lastUpdatedAt = new Date().toISOString();
+    broadcast('state', currentStatePayload());
+  }
+
+  return res.json({
+    ok: true,
+    commands: pendingCommands,
+  });
+});
+
+app.get('/api/robot/commands', (_req, res) => {
+  robotLastSeenMs = Date.now();
+  res.json({ ok: true, commands: pendingCommands });
+});
+
+app.post('/api/robot/commands/:id/ack', (req, res) => {
+  robotLastSeenMs = Date.now();
+  const { id } = req.params;
+  const { ok = true, message = '' } = req.body || {};
+  const cmd = pendingCommands.find((c) => c.id === id);
+  pendingCommands = pendingCommands.filter((c) => c.id !== id);
+
+  if (cmd) {
+    if (ok) {
+      if (cmd.type === 'goal' || cmd.type === 'return_to_base') {
+        if (state.activeGoal && state.activeGoal.id === cmd.goalId) {
+          state.activeGoal.status = 'navigating';
+        }
+        state.status = 'navigating';
+        state.navDetail = message || `Kenny navigating to ${cmd.label}`;
+        addLog(
+          'robot',
+          'Kenny accepted goal',
+          message || `Driving to "${cmd.label}" (${cmd.x.toFixed(2)}m, ${cmd.y.toFixed(2)}m)`,
+          'ok'
+        );
+      } else if (cmd.type === 'cancel') {
+        state.status = 'canceled';
+        state.navDetail = message || 'Stopped on Pi5';
+        addLog('robot', 'Kenny halted', message || 'Drive bridge disarmed', 'warn');
+      }
+    } else {
+      state.status = 'canceled';
+      if (state.activeGoal && state.activeGoal.id === cmd.goalId) {
+        state.activeGoal.status = 'canceled';
+      }
+      state.navDetail = message || 'Robot rejected goal';
+      addLog('robot', 'Goal could not start', message || 'Check Pi5 drive bridge / sensors', 'warn');
+    }
+    state.lastUpdatedAt = new Date().toISOString();
+    broadcast('state', currentStatePayload());
+  }
+
+  res.json({ ok: true, remaining: pendingCommands.length });
 });
 
 app.get('/api/events', (req, res) => {
   res.setHeader('Content-Type', 'text/event-stream');
   res.setHeader('Cache-Control', 'no-cache');
   res.setHeader('Connection', 'keep-alive');
+  res.setHeader('X-Accel-Buffering', 'no');
   res.flushHeaders?.();
 
   clients.add(res);
-  res.write(`event: connected\ndata: ${JSON.stringify({ map: savedMap, state })}\n\n`);
+  res.write(
+    `event: connected\ndata: ${JSON.stringify({ map: savedMap, state: currentStatePayload() })}\n\n`
+  );
 
   const keepAlive = setInterval(() => {
-    res.write(': keepalive\n\n');
+    try {
+      res.write(': keepalive\n\n');
+    } catch {
+      clearInterval(keepAlive);
+      clients.delete(res);
+    }
   }, 15000);
 
   req.on('close', () => {
@@ -472,6 +816,22 @@ app.get('/api/events', (req, res) => {
   });
 });
 
+// ============================================================================
+// Serve Built Web App (dist/) when deployed on Render
+// ============================================================================
+if (fs.existsSync(path.join(DIST_DIR, 'index.html'))) {
+  app.use(express.static(DIST_DIR));
+  app.get('*', (req, res, next) => {
+    if (req.path.startsWith('/api')) return next();
+    res.sendFile(path.join(DIST_DIR, 'index.html'));
+  });
+}
+
 app.listen(PORT, '0.0.0.0', () => {
-  console.log(`[Kenny Sync API] Listening on http://localhost:${PORT}`);
+  console.log(`[Kenny Sync API] Listening on http://0.0.0.0:${PORT}`);
+  if (API_TOKEN) {
+    console.log('[Kenny Sync API] Bearer token auth ENABLED');
+  } else {
+    console.log('[Kenny Sync API] Bearer token auth disabled (set KENNY_API_TOKEN to enable)');
+  }
 });

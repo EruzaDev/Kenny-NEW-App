@@ -10,7 +10,7 @@ import {
   updateOfflineUserPose,
 } from './offlineStore';
 
-const REQUEST_TIMEOUT_MS = 3000;
+const REQUEST_TIMEOUT_MS = 12000;
 
 export function getApiBase(): string {
   const custom = localStorage.getItem('kenny_api_base');
@@ -29,6 +29,19 @@ export function setApiBase(url: string) {
   }
 }
 
+export function getApiToken(): string {
+  return (localStorage.getItem('kenny_api_token') || '').trim();
+}
+
+export function setApiToken(token: string) {
+  const cleaned = token.trim();
+  if (!cleaned) {
+    localStorage.removeItem('kenny_api_token');
+  } else {
+    localStorage.setItem('kenny_api_token', cleaned);
+  }
+}
+
 export function getDeviceId(): string {
   let id = localStorage.getItem('kenny_device_id');
   if (!id) {
@@ -39,6 +52,15 @@ export function getDeviceId(): string {
   return id;
 }
 
+function buildAuthHeaders(extra?: Record<string, string>): Record<string, string> {
+  const headers: Record<string, string> = { ...(extra || {}) };
+  const token = getApiToken();
+  if (token) {
+    headers.Authorization = `Bearer ${token}`;
+  }
+  return headers;
+}
+
 async function fetchWithTimeout(input: string, init?: RequestInit): Promise<Response> {
   if (typeof navigator !== 'undefined' && !navigator.onLine) {
     throw new Error('Device is offline');
@@ -46,7 +68,8 @@ async function fetchWithTimeout(input: string, init?: RequestInit): Promise<Resp
   const controller = new AbortController();
   const timer = window.setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
   try {
-    return await fetch(input, { ...init, signal: controller.signal });
+    const headers = buildAuthHeaders(init?.headers as Record<string, string> | undefined);
+    return await fetch(input, { ...init, headers, signal: controller.signal });
   } finally {
     window.clearTimeout(timer);
   }
@@ -118,6 +141,7 @@ export async function sendGoal(payload: {
   y: number;
   yaw: number;
   label: string;
+  returnToBase?: boolean;
 }): Promise<{ ok: boolean; goal: NavGoal; state: KennyState; offline: boolean }> {
   try {
     const res = await fetchWithTimeout(`${getApiBase()}/goal`, {
@@ -232,7 +256,9 @@ export function subscribeEvents(handlers: {
 
   let es: EventSource | null = null;
   try {
-    es = new EventSource(`${getApiBase()}/events`);
+    const token = getApiToken();
+    const qs = token ? `?token=${encodeURIComponent(token)}` : '';
+    es = new EventSource(`${getApiBase()}/events${qs}`);
   } catch {
     handlers.onError?.();
     return () => {};

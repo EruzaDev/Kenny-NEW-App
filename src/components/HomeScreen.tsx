@@ -50,42 +50,73 @@ export function HomeScreen({
 }: HomeScreenProps) {
   const svgRef = useRef<SVGSVGElement>(null);
 
-  const widthMeters = map?.widthMeters ?? 16;
-  const heightMeters = map?.heightMeters ?? 12;
+  const widthMeters = Math.max(0.5, map?.widthMeters ?? 16);
+  const heightMeters = Math.max(0.5, map?.heightMeters ?? 12);
+  const originX = map?.origin?.[0] ?? 0;
+  const originY = map?.origin?.[1] ?? 0;
+  const isRosFrame = map?.coordinateFrame === 'ros';
 
-  // Map meters -> 400x300 SVG viewBox coordinates
-  const toSvgX = useCallback((mx: number) => (mx / widthMeters) * 400, [widthMeters]);
-  const toSvgY = useCallback((my: number) => (my / heightMeters) * 300, [heightMeters]);
+  // Aspect-ratio-preserving projection into 400x300 SVG viewBox with padding
+  const PAD = 14;
+  const scale = Math.min((400 - PAD * 2) / widthMeters, (300 - PAD * 2) / heightMeters);
+  const offsetX = (400 - widthMeters * scale) / 2;
+  const offsetY = (300 - heightMeters * scale) / 2;
+
+  const toSvgX = useCallback(
+    (mx: number) => offsetX + (mx - originX) * scale,
+    [offsetX, originX, scale]
+  );
+  const toSvgY = useCallback(
+    (my: number) =>
+      isRosFrame
+        ? offsetY + (heightMeters - (my - originY)) * scale
+        : offsetY + (my - originY) * scale,
+    [isRosFrame, offsetY, heightMeters, originY, scale]
+  );
 
   const handleMapClick = (e: React.MouseEvent<SVGSVGElement>) => {
     const svg = svgRef.current;
     if (!svg) return;
     const rect = svg.getBoundingClientRect();
-    const relX = (e.clientX - rect.left) / rect.width;
-    const relY = (e.clientY - rect.top) / rect.height;
-    const mx = Number(Math.max(0.45, Math.min(widthMeters - 0.45, relX * widthMeters)).toFixed(2));
-    const my = Number(Math.max(0.45, Math.min(heightMeters - 0.45, relY * heightMeters)).toFixed(2));
-    const robot = state?.pose ?? { x: widthMeters / 2, y: heightMeters / 2 };
+    const svgX = ((e.clientX - rect.left) / rect.width) * 400;
+    const svgY = ((e.clientY - rect.top) / rect.height) * 300;
+    const rawX = originX + (svgX - offsetX) / scale;
+    const rawY = isRosFrame
+      ? originY + heightMeters - (svgY - offsetY) / scale
+      : originY + (svgY - offsetY) / scale;
+    const margin = Math.min(0.25, widthMeters * 0.04, heightMeters * 0.04);
+    const mx = Number(Math.max(originX + margin, Math.min(originX + widthMeters - margin, rawX)).toFixed(2));
+    const my = Number(Math.max(originY + margin, Math.min(originY + heightMeters - margin, rawY)).toFixed(2));
+    const robot = state?.pose ?? { x: originX + widthMeters / 2, y: originY + heightMeters / 2 };
     const yaw = Number(Math.atan2(my - robot.y, mx - robot.x).toFixed(2));
     onPlacePin({ x: mx, y: my, yaw });
   };
 
-  const robotPose = state?.pose ?? { x: 1.6, y: 7.8, yaw: 0 };
+  const robotPose = state?.pose ?? { x: isRosFrame ? 0 : 1.6, y: isRosFrame ? 0 : 7.8, yaw: 0 };
   const rx = toSvgX(robotPose.x);
   const ry = toSvgY(robotPose.y);
   const headingDeg = Math.round(((robotPose.yaw * 180) / Math.PI + 360) % 360);
+  const svgHeadingDeg = isRosFrame ? -headingDeg + 90 : headingDeg + 90;
 
-  const userPose = state?.userPose;
+  const userPose =
+    state?.userPose &&
+    state.userPose.x >= originX &&
+    state.userPose.x <= originX + widthMeters &&
+    state.userPose.y >= originY &&
+    state.userPose.y <= originY + heightMeters
+      ? state.userPose
+      : null;
   const dockWp = state?.waypoints.find((w) => w.category === 'dock') ?? {
     id: 'wp-dock',
     name: 'Base Dock',
-    x: 1.5,
-    y: 7.8,
+    x: isRosFrame ? 0 : 1.5,
+    y: isRosFrame ? 0 : 7.8,
     yaw: 0,
     category: 'dock' as const,
   };
-  const kitchenWp = state?.waypoints.find((w) => w.name.toLowerCase().includes('kitchen'));
-  const livingWp = state?.waypoints.find((w) => w.name.toLowerCase().includes('living'));
+  const quickRoomWps = (state?.waypoints ?? [])
+    .filter((w) => w.category !== 'dock')
+    .slice(0, 2);
 
   const pathD =
     state?.plannedPath && state.plannedPath.length > 1
@@ -156,9 +187,13 @@ export function HomeScreen({
         {/* Map Top HUD Bar */}
         <div className="flex items-center justify-between gap-2 mb-2.5 z-10 relative">
           <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-primary-fixed/60 text-on-primary-fixed shadow-sm shrink-0">
-            <span className="w-2 h-2 rounded-full bg-primary-container animate-pulse" />
+            <span
+              className={`w-2 h-2 rounded-full ${
+                state?.robotConnected ? 'bg-primary-container animate-pulse' : 'bg-secondary-container'
+              }`}
+            />
             <span className="text-[10px] tracking-wide uppercase font-bold">
-              SLAM Active • 2D LiDAR
+              {state?.robotConnected ? 'Kenny Live • Room Map' : 'Room Map • Sync Ready'}
             </span>
           </span>
           <div className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-surface-container text-on-surface-variant text-[11px] shadow-sm min-w-0">
@@ -230,73 +265,155 @@ export function HomeScreen({
               />
             )}
 
-            {/* Mapped Room Free-Space Zones */}
-            {map?.rooms.map((room) => (
-              <g key={room.id}>
-                <rect
-                  x={toSvgX(room.x)}
-                  y={toSvgY(room.y)}
-                  width={toSvgX(room.w)}
-                  height={toSvgY(room.h)}
-                  rx="4"
-                  fill="#ffffff"
-                  fillOpacity="0.82"
-                  stroke="#10b981"
-                  strokeDasharray="3 3"
-                  strokeOpacity="0.4"
-                  strokeWidth="0.9"
-                />
-                <text
-                  x={toSvgX(room.x + 0.35)}
-                  y={toSvgY(room.y + 0.75)}
-                  fill="#6c7a71"
-                  fontSize="8.5"
-                  fontWeight="700"
-                  letterSpacing="0.8"
-                >
-                  {room.name.toUpperCase()}
-                </text>
-              </g>
-            ))}
+            {/* Mapped Room Free-Space Zones (Architectural Polygons or Rects) */}
+            {map?.rooms.map((room) => {
+              const hasPoly = Array.isArray(room.points) && room.points.length >= 3;
+              const polyStr = hasPoly
+                ? room.points!.map((p) => `${toSvgX(p.x).toFixed(1)},${toSvgY(p.y).toFixed(1)}`).join(' ')
+                : '';
+              const labelX = hasPoly
+                ? toSvgX(room.centerX ?? room.x + room.w / 2)
+                : toSvgX(room.x + 0.35);
+              const labelY = hasPoly
+                ? toSvgY(room.centerY ?? room.y + room.h / 2)
+                : toSvgY(room.y + 0.75);
+              const rx0 = toSvgX(room.x);
+              const ry0 = isRosFrame ? toSvgY(room.y + room.h) : toSvgY(room.y);
+              const rw = Math.max(4, room.w * scale);
+              const rh = Math.max(4, room.h * scale);
 
-            {/* Scanned Obstacles (Furniture Point Clusters) */}
-            {map?.obstacles.map((obs, idx) => (
-              <g key={`obs-${idx}`}>
-                <rect
-                  x={toSvgX(obs.x)}
-                  y={toSvgY(obs.y)}
-                  width={toSvgX(obs.w)}
-                  height={toSvgY(obs.h)}
-                  rx="4"
-                  fill="#e5eeff"
-                  fillOpacity="0.9"
-                  stroke="#10b981"
-                  strokeOpacity="0.45"
-                  strokeWidth="1"
-                />
-                {obs.label && (
+              return (
+                <g key={room.id}>
+                  {hasPoly ? (
+                    <polygon
+                      points={polyStr}
+                      fill="#ffffff"
+                      fillOpacity="0.93"
+                      stroke="#10b981"
+                      strokeOpacity="0.45"
+                      strokeWidth="1.2"
+                      strokeLinejoin="round"
+                    />
+                  ) : (
+                    <rect
+                      x={rx0}
+                      y={ry0}
+                      width={rw}
+                      height={rh}
+                      rx="4"
+                      fill="#ffffff"
+                      fillOpacity="0.88"
+                      stroke="#10b981"
+                      strokeDasharray="3 3"
+                      strokeOpacity="0.4"
+                      strokeWidth="0.9"
+                    />
+                  )}
                   <text
-                    x={toSvgX(obs.x + obs.w / 2)}
-                    y={toSvgY(obs.y + obs.h / 2) + 2.5}
-                    textAnchor="middle"
-                    fill="#3c4a42"
-                    fontSize="7"
-                    fontWeight="600"
+                    x={labelX}
+                    y={labelY}
+                    textAnchor={hasPoly ? 'middle' : 'start'}
+                    fill="#4b5e54"
+                    fontSize="8.5"
+                    fontWeight="700"
+                    letterSpacing="0.8"
                   >
-                    {obs.label}
+                    {room.name.toUpperCase()}
                   </text>
-                )}
-              </g>
-            ))}
+                  {hasPoly && typeof room.areaSqm === 'number' && room.areaSqm > 0.5 && (
+                    <text
+                      x={labelX}
+                      y={labelY + 10}
+                      textAnchor="middle"
+                      fill="#7b8f84"
+                      fontSize="6.8"
+                      fontWeight="600"
+                    >
+                      {room.areaSqm.toFixed(1)} m²
+                    </text>
+                  )}
+                </g>
+              );
+            })}
 
-            {/* Scanned LiDAR Perimeter & Interior Walls */}
+            {/* Scanned Obstacles / Furniture Blocks */}
+            {map?.obstacles.map((obs, idx) => {
+              const hasPoly = Array.isArray(obs.points) && obs.points.length >= 3;
+              const ox0 = toSvgX(obs.x);
+              const oy0 = isRosFrame ? toSvgY(obs.y + obs.h) : toSvgY(obs.y);
+              const ow = Math.max(5, obs.w * scale);
+              const oh = Math.max(5, obs.h * scale);
+              return (
+                <g key={`obs-${idx}`}>
+                  {hasPoly ? (
+                    <polygon
+                      points={obs
+                        .points!.map((p) => `${toSvgX(p.x).toFixed(1)},${toSvgY(p.y).toFixed(1)}`)
+                        .join(' ')}
+                      fill="#dce8fb"
+                      fillOpacity="0.92"
+                      stroke="#006c49"
+                      strokeOpacity="0.42"
+                      strokeWidth="1.1"
+                      strokeLinejoin="round"
+                    />
+                  ) : (
+                    <rect
+                      x={ox0}
+                      y={oy0}
+                      width={ow}
+                      height={oh}
+                      rx="4"
+                      fill="#dce8fb"
+                      fillOpacity="0.92"
+                      stroke="#006c49"
+                      strokeOpacity="0.42"
+                      strokeWidth="1.1"
+                    />
+                  )}
+                  {obs.label && (
+                    <text
+                      x={ox0 + ow / 2}
+                      y={oy0 + oh / 2 + 2.5}
+                      textAnchor="middle"
+                      fill="#3c4a42"
+                      fontSize="7"
+                      fontWeight="600"
+                    >
+                      {obs.label}
+                    </text>
+                  )}
+                </g>
+              );
+            })}
+
+            {/* Crisp Architectural Wall Segments (Room-Like Vectorized Walls) */}
+            {map?.wallSegments && map.wallSegments.length > 0 && (
+              <g>
+                {map.wallSegments.map((seg, idx) => (
+                  <line
+                    key={`wseg-${idx}`}
+                    x1={toSvgX(seg.x1)}
+                    y1={toSvgY(seg.y1)}
+                    x2={toSvgX(seg.x2)}
+                    y2={toSvgY(seg.y2)}
+                    stroke="#006c49"
+                    strokeOpacity="0.92"
+                    strokeWidth={Math.max(3.2, Math.min(7, (seg.thickness ?? 0.14) * scale))}
+                    strokeLinecap="round"
+                  />
+                ))}
+              </g>
+            )}
+
+            {/* Scanned LiDAR Perimeter & Interior Wall Blocks */}
             {map?.walls.map((w, idx) => (
               <rect
                 key={`wall-${idx}`}
                 x={toSvgX(w.x)}
-                y={toSvgY(w.y)}
-                width={Math.max(2.5, toSvgX(w.w))}
-                height={Math.max(2.5, toSvgY(w.h))}
+                y={isRosFrame ? toSvgY(w.y + w.h) : toSvgY(w.y)}
+                width={Math.max(2.5, w.w * scale)}
+                height={Math.max(2.5, w.h * scale)}
                 rx="1.5"
                 fill="#006c49"
                 fillOpacity="0.88"
@@ -471,7 +588,7 @@ export function HomeScreen({
               <polygon
                 fill="#00f5d4"
                 points="0,-8.5 3.5,-2 -3.5,-2"
-                transform={`rotate(${headingDeg + 90})`}
+                transform={`rotate(${svgHeadingDeg})`}
               />
               <circle cx="0" cy="0" fill="#00f5d4" r="3" />
             </g>
@@ -490,26 +607,21 @@ export function HomeScreen({
 
           {/* Bottom-Left Room Quick-Jump Tags */}
           <div className="absolute bottom-2.5 left-2.5 flex items-center gap-1.5 z-10">
-            {kitchenWp && (
+            {quickRoomWps.map((wp, idx) => (
               <button
+                key={wp.id}
                 type="button"
-                onClick={() => onTargetWaypoint(kitchenWp)}
-                className="px-2.5 py-1 rounded-full bg-surface-container-lowest/90 backdrop-blur text-on-surface text-[11px] font-semibold shadow-sm active:scale-95 transition-transform flex items-center gap-1 hover:bg-surface-container cursor-pointer"
+                onClick={() => onTargetWaypoint(wp)}
+                className="px-2.5 py-1 rounded-full bg-surface-container-lowest/90 backdrop-blur text-on-surface text-[11px] font-semibold shadow-sm active:scale-95 transition-transform flex items-center gap-1 hover:bg-surface-container cursor-pointer max-w-[100px]"
               >
-                <span className="w-1.5 h-1.5 rounded-full bg-primary" />
-                Kitchen
+                <span
+                  className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                    idx === 0 ? 'bg-primary' : 'bg-secondary-container'
+                  }`}
+                />
+                <span className="truncate">{wp.name}</span>
               </button>
-            )}
-            {livingWp && (
-              <button
-                type="button"
-                onClick={() => onTargetWaypoint(livingWp)}
-                className="px-2.5 py-1 rounded-full bg-surface-container-lowest/90 backdrop-blur text-on-surface text-[11px] font-semibold shadow-sm active:scale-95 transition-transform flex items-center gap-1 hover:bg-surface-container cursor-pointer"
-              >
-                <span className="w-1.5 h-1.5 rounded-full bg-secondary-container" />
-                Living
-              </button>
-            )}
+            ))}
             <button
               type="button"
               onClick={onSendToDock}
@@ -575,10 +687,10 @@ export function HomeScreen({
         {isNavigating && state?.activeGoal && (
           <div className="mt-3 flex flex-col gap-1.5 rounded-xl bg-primary-fixed/30 px-3 py-2">
             <div className="flex items-center justify-between text-[12px]">
-              <span className="font-bold text-on-primary-fixed">
-                Heading to {state.activeGoal.label}
+              <span className="font-bold text-on-primary-fixed truncate">
+                {state.navDetail || `Heading to ${state.activeGoal.label}`}
               </span>
-              <span className="font-mono font-bold text-primary">
+              <span className="font-mono font-bold text-primary shrink-0 ml-2">
                 {progressPct}% • {state.remainingMeters.toFixed(1)}m
               </span>
             </div>
