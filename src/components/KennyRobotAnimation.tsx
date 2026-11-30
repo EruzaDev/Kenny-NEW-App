@@ -1,3 +1,5 @@
+import type { HardwareRecoveryState } from '../types';
+
 interface KennyRobotAnimationProps {
   isMoving: boolean;
   isRoaming: boolean;
@@ -10,34 +12,173 @@ interface KennyRobotAnimationProps {
   missingSensors?: string[];
   sensorHealth?: Record<string, boolean | string>;
   hardwareFault?: string | null;
+  hardwareRecovery?: HardwareRecoveryState | null;
+  findingHardware?: boolean;
+  onFindMissingHardware?: (missingItems: string[], missingCodes: string[]) => void;
+}
+
+interface MissingHardwareItem {
+  raw: string;
+  name: string;
+  code: string; // 3-letter uppercase hint
 }
 
 const HARDWARE_LABEL_MAP: Record<string, string> = {
   lidar: 'LiDAR',
   rplidar: 'LiDAR',
+  ldr: 'LiDAR',
+  left_esp32: 'Left ESP32',
+  'left esp32': 'Left ESP32',
+  left_wheel: 'Left ESP32',
+  'left wheel': 'Left ESP32',
+  left_motor: 'Left ESP32',
+  lmc: 'Left ESP32',
+  right_esp32: 'Right ESP32',
+  'right esp32': 'Right ESP32',
+  right_wheel: 'Right ESP32',
+  'right wheel': 'Right ESP32',
+  right_motor: 'Right ESP32',
+  rmc: 'Right ESP32',
   mcu: 'Microcontroller',
   microcontroller: 'Microcontroller',
   esp32: 'ESP32',
+  esp: 'ESP32',
   arduino: 'Arduino',
+  ard: 'Arduino',
   stm32: 'STM32',
+  stm: 'STM32',
   imu: 'IMU',
   camera: 'Camera',
+  cam: 'Camera',
+  rgb: 'Camera',
+  depth: 'Depth Camera',
+  astra: 'Depth Camera',
+  dep: 'Depth Camera',
   ultrasonic: 'Ultrasonic',
   sonar: 'Ultrasonic',
+  usr: 'Ultrasonic',
   motor: 'Motor Driver',
   motors: 'Motor Driver',
+  mtr: 'Motor Driver',
   encoder: 'Encoder',
   encoders: 'Encoders',
+  enc: 'Encoders',
+  servo: 'Gesture Servo',
+  gesture: 'Gesture Servo',
+  gesture_servo: 'Gesture Servo',
+  srv: 'Gesture Servo',
   serial: 'Serial / MCU',
+  ser: 'Serial / MCU',
+  ekf: 'EKF',
+  ros: 'ROS Mapping',
+  mapping: 'ROS Mapping',
+  debugger: 'Nav Bridge',
+  nav: 'Nav Bridge',
+  i2c: 'I2C Bus',
+};
+
+const HARDWARE_CODE_MAP: Record<string, string> = {
+  lidar: 'LDR',
+  rplidar: 'LDR',
+  ldr: 'LDR',
+  left_esp32: 'LMC',
+  'left esp32': 'LMC',
+  left_wheel: 'LMC',
+  'left wheel': 'LMC',
+  left_motor: 'LMC',
+  lmc: 'LMC',
+  right_esp32: 'RMC',
+  'right esp32': 'RMC',
+  right_wheel: 'RMC',
+  'right wheel': 'RMC',
+  right_motor: 'RMC',
+  rmc: 'RMC',
+  esp32: 'ESP',
+  esp: 'ESP',
+  mcu: 'MCU',
+  microcontroller: 'MCU',
+  arduino: 'ARD',
+  ard: 'ARD',
+  stm32: 'STM',
+  stm: 'STM',
+  imu: 'IMU',
+  camera: 'CAM',
+  cam: 'CAM',
+  rgb: 'CAM',
+  depth: 'DEP',
+  astra: 'DEP',
+  dep: 'DEP',
+  ultrasonic: 'USR',
+  sonar: 'USR',
+  usr: 'USR',
+  motor: 'MTR',
+  motors: 'MTR',
+  'motor driver': 'MTR',
+  mtr: 'MTR',
+  encoder: 'ENC',
+  encoders: 'ENC',
+  enc: 'ENC',
+  servo: 'SRV',
+  gesture: 'SRV',
+  gesture_servo: 'SRV',
+  'gesture servo': 'SRV',
+  srv: 'SRV',
+  serial: 'SER',
+  'serial / mcu': 'SER',
+  ser: 'SER',
+  ekf: 'EKF',
+  ros: 'ROS',
+  mapping: 'ROS',
+  'ros mapping': 'ROS',
+  debugger: 'NAV',
+  nav: 'NAV',
+  'nav bridge': 'NAV',
+  i2c: 'I2C',
+  'i2c bus': 'I2C',
 };
 
 function formatHardwareName(raw: string): string {
   const trimmed = raw.trim();
-  const mapped = HARDWARE_LABEL_MAP[trimmed.toLowerCase()];
+  const key = trimmed.toLowerCase();
+  const mapped = HARDWARE_LABEL_MAP[key];
   if (mapped) return mapped;
   return trimmed
     .replace(/[_-]+/g, ' ')
     .replace(/\b\w/g, (ch) => ch.toUpperCase());
+}
+
+export function getHardwareThreeLetterHint(raw: string): string {
+  const key = raw.trim().toLowerCase().replace(/[_-]+/g, ' ').replace(/\s+/g, ' ');
+  if (HARDWARE_CODE_MAP[key]) return HARDWARE_CODE_MAP[key];
+
+  // Substring checks for descriptive names like "left wheel esp32"
+  if (key.includes('lidar')) return 'LDR';
+  if (key.includes('left') && (key.includes('esp') || key.includes('wheel') || key.includes('motor'))) return 'LMC';
+  if (key.includes('right') && (key.includes('esp') || key.includes('wheel') || key.includes('motor'))) return 'RMC';
+  if (key.includes('esp32') || key.includes('esp')) return 'ESP';
+  if (key.includes('arduino')) return 'ARD';
+  if (key.includes('stm32')) return 'STM';
+  if (key.includes('microcontroller') || /\bmcu\b/.test(key)) return 'MCU';
+  if (key.includes('imu')) return 'IMU';
+  if (key.includes('depth') || key.includes('astra')) return 'DEP';
+  if (key.includes('cam') || key.includes('rgb')) return 'CAM';
+  if (key.includes('servo') || key.includes('gesture')) return 'SRV';
+  if (key.includes('ultra') || key.includes('sonar')) return 'USR';
+  if (key.includes('encod')) return 'ENC';
+  if (key.includes('motor') || key.includes('wheel')) return 'MTR';
+  if (key.includes('serial')) return 'SER';
+  if (key.includes('i2c')) return 'I2C';
+
+  // Fallback: derive a 3-letter uppercase hint from words or consonants
+  const words = key.replace(/[^a-z0-9 ]/g, '').split(' ').filter(Boolean);
+  if (words.length >= 3) {
+    return (words[0][0] + words[1][0] + words[2][0]).toUpperCase();
+  }
+  const letters = key.replace(/[^a-z0-9]/g, '').toUpperCase();
+  if (letters.length >= 3) {
+    return letters.slice(0, 3);
+  }
+  return (letters + 'HWD').slice(0, 3);
 }
 
 function detectMissingHardware({
@@ -49,12 +190,28 @@ function detectMissingHardware({
 }: Pick<
   KennyRobotAnimationProps,
   'navState' | 'navDetail' | 'missingSensors' | 'sensorHealth' | 'hardwareFault'
->): { needsDebugging: boolean; missingItems: string[]; faultMessage: string | null } {
-  const missingSet = new Set<string>();
+>): {
+  needsDebugging: boolean;
+  missingItems: MissingHardwareItem[];
+  faultMessage: string | null;
+} {
+  const byCode = new Map<string, MissingHardwareItem>();
+  const addItem = (raw: string) => {
+    const trimmed = raw.trim();
+    if (!trimmed) return;
+    const code = getHardwareThreeLetterHint(trimmed);
+    if (!byCode.has(code)) {
+      byCode.set(code, {
+        raw: trimmed,
+        name: formatHardwareName(trimmed),
+        code,
+      });
+    }
+  };
 
   if (Array.isArray(missingSensors)) {
     for (const item of missingSensors) {
-      if (item && item.trim()) missingSet.add(formatHardwareName(item));
+      if (item && item.trim()) addItem(item);
     }
   }
 
@@ -65,23 +222,39 @@ function detectMissingHardware({
         (typeof value === 'string' &&
           /missing|offline|error|fail|disconnect|timeout|fault|not.?found/i.test(value))
       ) {
-        missingSet.add(formatHardwareName(key));
+        addItem(key);
       }
     }
   }
 
   const stateFault =
     typeof navState === 'string' &&
-    /error|fault|missing|sensor|mcu|hardware|debug/i.test(navState);
+    /error|fault|missing|sensor|mcu|hardware|debug|waiting_hardware/i.test(navState);
 
   const detailFault =
     typeof navDetail === 'string' &&
-    /missing|no lidar|no sensor|sensor.*(fail|error|offline|disconnect|missing)|microcontroller|esp32|arduino|stm32|\bmcu\b|serial.*(fail|error|disconnect|lost)|check.*(sensor|bridge|mcu|lidar|motor)/i.test(
+    /missing|no lidar|no sensor|sensor.*(fail|error|offline|disconnect|missing)|microcontroller|esp32|arduino|stm32|\bmcu\b|serial.*(fail|error|disconnect|lost)|check.*(sensor|bridge|mcu|lidar|motor)|searching for robot components/i.test(
       navDetail
     );
 
   const explicitFault = typeof hardwareFault === 'string' && hardwareFault.trim().length > 0;
-  const missingItems = Array.from(missingSet);
+
+  // If a fault text exists without structured missingSensors, infer 3-letter hints from text
+  if (byCode.size === 0 && (explicitFault || detailFault)) {
+    const combined = `${hardwareFault || ''} ${navDetail || ''}`.toLowerCase();
+    if (combined.includes('lidar')) addItem('LiDAR');
+    if (combined.includes('left esp32') || combined.includes('left wheel')) addItem('Left ESP32');
+    if (combined.includes('right esp32') || combined.includes('right wheel')) addItem('Right ESP32');
+    if (combined.includes('imu')) addItem('IMU');
+    if (combined.includes('camera') || combined.includes('rgb')) addItem('Camera');
+    if (combined.includes('arduino')) addItem('Arduino');
+    if (combined.includes('servo')) addItem('Gesture Servo');
+    if (combined.includes('esp32') && !byCode.has('LMC') && !byCode.has('RMC')) addItem('ESP32');
+    if (/\bmcu\b|microcontroller/.test(combined)) addItem('MCU');
+    if (byCode.size === 0) addItem('HWD');
+  }
+
+  const missingItems = Array.from(byCode.values());
   const needsDebugging = missingItems.length > 0 || explicitFault || stateFault || detailFault;
 
   const faultMessage = explicitFault
@@ -175,6 +348,9 @@ export function KennyRobotAnimation({
   missingSensors,
   sensorHealth,
   hardwareFault,
+  hardwareRecovery,
+  findingHardware = false,
+  onFindMissingHardware,
 }: KennyRobotAnimationProps) {
   const { needsDebugging, missingItems, faultMessage } = detectMissingHardware({
     navState,
@@ -184,6 +360,21 @@ export function KennyRobotAnimation({
     hardwareFault,
   });
 
+  const missingNames = missingItems.map((item) => item.name);
+  const missingCodes = missingItems.map((item) => item.code);
+  const recoveryStatus = findingHardware ? 'searching' : hardwareRecovery?.status || 'idle';
+  const isSearchingHardware = recoveryStatus === 'searching';
+  const isAutoFixTriggered = recoveryStatus === 'autofix_triggered';
+  const canTriggerFind = needsDebugging && Boolean(onFindMissingHardware) && !isSearchingHardware;
+
+  const handleFindClick = () => {
+    if (!canTriggerFind || !onFindMissingHardware) return;
+    onFindMissingHardware(
+      missingNames.length > 0 ? missingNames : ['Hardware'],
+      missingCodes.length > 0 ? missingCodes : ['HWD']
+    );
+  };
+
   const isDriving = isMoving && !needsDebugging;
   const isIdle = !isDriving && !needsDebugging;
 
@@ -192,14 +383,25 @@ export function KennyRobotAnimation({
   let subtitle = '4WD parked • ready for goal or roam';
 
   if (needsDebugging) {
-    badgeText = 'NEEDS DEBUG';
-    badgeClass = 'bg-amber-100 text-amber-900 border border-amber-300/80';
-    if (missingItems.length > 0) {
-      subtitle = `Missing ${missingItems.join(', ')} • needs debugging`;
-    } else if (faultMessage) {
-      subtitle = `${faultMessage} • needs debugging`;
+    const codeSummary = missingCodes.length > 0 ? missingCodes.slice(0, 3).join(' · ') : 'HWD';
+    if (isSearchingHardware) {
+      badgeText = `FINDING ${codeSummary}`;
+      badgeClass = 'bg-sky-100 text-sky-900 border border-sky-300/80 animate-pulse';
+      subtitle = hardwareRecovery?.message || `Searching for missing ${codeSummary} on Pi5…`;
+    } else if (isAutoFixTriggered) {
+      badgeText = `FIXING ${codeSummary}`;
+      badgeClass = 'bg-violet-100 text-violet-900 border border-violet-300/80';
+      subtitle = hardwareRecovery?.message || `Auto-fix prompt opened for missing ${codeSummary}`;
     } else {
-      subtitle = 'Sensor or microcontroller missing • needs debugging';
+      badgeText = `MISSING ${codeSummary}`;
+      badgeClass = 'bg-amber-100 text-amber-900 border border-amber-300/80';
+      if (missingItems.length > 0) {
+        subtitle = `Missing ${missingCodes.join(', ')} • tap to find & fix`;
+      } else if (faultMessage) {
+        subtitle = `Missing ${codeSummary} • ${faultMessage}`;
+      } else {
+        subtitle = `Missing ${codeSummary} • tap to find & fix`;
+      }
     }
   } else if (isDriving) {
     if (isRoaming && !roamPausedForRequest) {
@@ -235,8 +437,32 @@ export function KennyRobotAnimation({
 
   return (
     <div
-      className={`w-full rounded-2xl bg-surface-container-lowest px-4 py-3 shadow-kh-card border flex items-center gap-3 overflow-hidden transition-colors ${
-        needsDebugging ? 'border-amber-300/90' : 'border-slate-200/70'
+      role={canTriggerFind ? 'button' : undefined}
+      tabIndex={canTriggerFind ? 0 : undefined}
+      onClick={canTriggerFind ? handleFindClick : undefined}
+      onKeyDown={
+        canTriggerFind
+          ? (e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                handleFindClick();
+              }
+            }
+          : undefined
+      }
+      aria-label={
+        needsDebugging
+          ? `Missing ${missingCodes.join(', ') || 'HWD'}. Tap to find and auto-fix.`
+          : undefined
+      }
+      className={`w-full rounded-2xl bg-surface-container-lowest px-4 py-3 shadow-kh-card border flex items-center gap-3 overflow-hidden transition-all ${
+        needsDebugging
+          ? isSearchingHardware
+            ? 'border-sky-300/90'
+            : isAutoFixTriggered
+              ? 'border-violet-300/90 cursor-pointer hover:border-violet-400 active:scale-[0.99]'
+              : 'border-amber-300/90 cursor-pointer hover:border-amber-400 hover:bg-amber-50/30 active:scale-[0.99]'
+          : 'border-slate-200/70'
       }`}
     >
       {/* 4WD Upright Creeper-Silhouette Kenny Robot SVG */}
@@ -506,14 +732,14 @@ export function KennyRobotAnimation({
               />
               <text
                 x="124"
-                y="25.5"
+                y={missingCodes.length === 1 ? '24.2' : '25.5'}
                 textAnchor="middle"
                 fill="#b45309"
-                fontSize="14"
+                fontSize={missingCodes.length === 1 ? '8.5' : '14'}
                 fontWeight="900"
-                fontFamily="system-ui, sans-serif"
+                fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
               >
-                ?
+                {missingCodes.length === 1 ? missingCodes[0] : '?'}
               </text>
             </g>
           )}
@@ -528,7 +754,9 @@ export function KennyRobotAnimation({
             className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold tracking-wide uppercase shrink-0 ${badgeClass}`}
           >
             {needsDebugging ? (
-              <span className="text-[11px] leading-none font-black">?</span>
+              <span className="text-[11px] leading-none font-black">
+                {isSearchingHardware ? '…' : '!'}
+              </span>
             ) : (
               <span
                 className={`w-1.5 h-1.5 rounded-full ${
@@ -544,13 +772,40 @@ export function KennyRobotAnimation({
           </span>
         </div>
         <p className="text-[12px] text-on-surface-variant leading-snug line-clamp-2">{subtitle}</p>
-        <div className="flex items-center gap-2 text-[10px] font-mono text-on-surface-variant/80">
-          <span>4-Wheel Drive</span>
-          <span>•</span>
-          <span className={needsDebugging ? 'text-amber-700 font-bold' : undefined}>
-            {needsDebugging ? 'Check Sensors / MCU' : isDriving ? 'Motors Active' : 'Motors Idle'}
-          </span>
-        </div>
+        {needsDebugging && missingItems.length > 0 ? (
+          <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+            {missingItems.map((item) => (
+              <span
+                key={item.code}
+                title={`Missing ${item.name} — tap to find & fix`}
+                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-amber-100/90 text-amber-900 border border-amber-300/80 text-[10px] font-mono font-extrabold tracking-wider"
+              >
+                {item.code}
+              </span>
+            ))}
+            <span className="text-[10px] font-semibold text-amber-800 ml-auto">
+              {isSearchingHardware
+                ? 'Finding…'
+                : isAutoFixTriggered
+                  ? 'Auto-fix sent'
+                  : 'Tap to find'}
+            </span>
+          </div>
+        ) : (
+          <div className="flex items-center gap-2 text-[10px] font-mono text-on-surface-variant/80">
+            <span>4-Wheel Drive</span>
+            <span>•</span>
+            <span className={needsDebugging ? 'text-amber-700 font-bold' : undefined}>
+              {needsDebugging
+                ? isSearchingHardware
+                  ? 'Finding Hardware…'
+                  : 'Tap to Find & Fix'
+                : isDriving
+                  ? 'Motors Active'
+                  : 'Motors Idle'}
+            </span>
+          </div>
+        )}
       </div>
     </div>
   );

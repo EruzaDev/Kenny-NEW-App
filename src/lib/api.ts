@@ -1,4 +1,4 @@
-import type { KennyState, NavGoal, SavedMap, Waypoint } from '../types';
+import type { HardwareRecoveryState, KennyState, NavGoal, SavedMap, Waypoint } from '../types';
 import {
   buildOfflineGoal,
   createOfflineWaypoint,
@@ -256,6 +256,56 @@ export async function setRoamingMode(
     };
     saveCachedState(nextState);
     return { ok: true, roaming: enabled, state: nextState, offline: true };
+  }
+}
+
+export async function requestFindMissingHardware(payload: {
+  missing: string[];
+  codes: string[];
+}): Promise<{
+  ok: boolean;
+  dispatchedToRobot: boolean;
+  recovery: HardwareRecoveryState;
+  state: KennyState;
+  offline: boolean;
+}> {
+  const label =
+    payload.codes.length > 0
+      ? payload.codes.join(', ')
+      : payload.missing.length > 0
+        ? payload.missing.join(', ')
+        : 'Hardware';
+  try {
+    const res = await fetchWithTimeout(`${getApiBase()}/hardware/find`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) throw new Error('Failed to request hardware discovery');
+    const data = (await res.json()) as {
+      ok: boolean;
+      dispatchedToRobot: boolean;
+      recovery: HardwareRecoveryState;
+      state: KennyState;
+    };
+    saveCachedState(data.state);
+    return { ...data, offline: false };
+  } catch {
+    const current = loadCachedState();
+    const recovery: HardwareRecoveryState = {
+      status: 'error',
+      target: payload.missing,
+      codes: payload.codes,
+      message: `Cannot reach Kenny API to find ${label} (offline)`,
+      updatedAt: new Date().toISOString(),
+    };
+    const nextState: KennyState = {
+      ...current,
+      hardwareRecovery: recovery,
+      lastUpdatedAt: recovery.updatedAt,
+    };
+    saveCachedState(nextState);
+    return { ok: false, dispatchedToRobot: false, recovery, state: nextState, offline: true };
   }
 }
 

@@ -10,6 +10,7 @@ import {
   fetchHealth,
   fetchMap,
   fetchState,
+  requestFindMissingHardware,
   sendGoal,
   setBaseDock,
   setRoamingMode,
@@ -34,6 +35,7 @@ export function App() {
   const [checkingStatus, setCheckingStatus] = useState<boolean>(true);
   const [syncing, setSyncing] = useState(false);
   const [sending, setSending] = useState(false);
+  const [findingHardware, setFindingHardware] = useState(false);
   const [draftPin, setDraftPin] = useState<Pose2D | null>(null);
   const [pinLabel, setPinLabel] = useState('Pinpoint Goal');
   const [streamVersion, setStreamVersion] = useState(0);
@@ -372,6 +374,29 @@ export function App() {
     }
   }, [state?.roaming, showToast]);
 
+  const handleFindMissingHardware = useCallback(
+    async (missingItems: string[], missingCodes: string[]) => {
+      setFindingHardware(true);
+      try {
+        const res = await requestFindMissingHardware({
+          missing: missingItems,
+          codes: missingCodes,
+        });
+        setState(res.state);
+        setApiConnected(!res.offline);
+        const label = missingCodes.length > 0 ? missingCodes.join(', ') : missingItems.join(', ') || 'HWD';
+        if (res.offline) {
+          showToast(`Offline — could not send find request for ${label}`);
+        } else {
+          showToast(res.recovery?.message || `Searching for missing ${label} on Kenny Pi5…`);
+        }
+      } finally {
+        setFindingHardware(false);
+      }
+    },
+    [showToast]
+  );
+
   const handleUploadMapFile = useCallback(
     (file: File, widthMeters: number, heightMeters: number) => {
       const reader = new FileReader();
@@ -441,6 +466,8 @@ export function App() {
             onCancelGoal={handleCancelGoal}
             onTargetWaypoint={handleTargetWaypoint}
             onResync={loadInitial}
+            findingHardware={findingHardware}
+            onFindMissingHardware={handleFindMissingHardware}
           />
         )}
 

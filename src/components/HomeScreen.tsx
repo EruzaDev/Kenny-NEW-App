@@ -20,6 +20,8 @@ interface HomeScreenProps {
   onCancelGoal: () => void;
   onTargetWaypoint: (wp: Waypoint) => void;
   onResync: () => void;
+  findingHardware?: boolean;
+  onFindMissingHardware?: (missingItems: string[], missingCodes: string[]) => void;
 }
 
 interface ViewTransform {
@@ -50,6 +52,8 @@ export function HomeScreen({
   onCancelGoal,
   onTargetWaypoint,
   onResync,
+  findingHardware = false,
+  onFindMissingHardware,
 }: HomeScreenProps) {
   const svgRef = useRef<SVGSVGElement>(null);
   const [view, setView] = useState<ViewTransform>({ scale: 1, x: 0, y: 0 });
@@ -1022,6 +1026,9 @@ export function HomeScreen({
         missingSensors={state?.missingSensors}
         sensorHealth={state?.sensorHealth}
         hardwareFault={state?.hardwareFault}
+        hardwareRecovery={state?.hardwareRecovery}
+        findingHardware={findingHardware}
+        onFindMissingHardware={onFindMissingHardware}
       />
 
       {/* Primary Interactive Control Actions (inline mode) */}

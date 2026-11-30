@@ -90,6 +90,14 @@ export interface SyncLogEntry {
   status: 'ok' | 'info' | 'warn';
 }
 
+export interface HardwareRecoveryState {
+  status: 'idle' | 'searching' | 'fixed' | 'autofix_triggered' | 'error' | string;
+  target?: string[];
+  codes?: string[];
+  message: string;
+  updatedAt: string;
+}
+
 export interface KennyState {
   robotName: string;
   online: boolean;
@@ -102,6 +110,7 @@ export interface KennyState {
   missingSensors?: string[];
   sensorHealth?: Record<string, boolean | string>;
   hardwareFault?: string | null;
+  hardwareRecovery?: HardwareRecoveryState | null;
   battery: number;
   status: 'idle' | 'navigating' | 'reached' | 'canceled';
   pose: Pose2D;
