@@ -10,6 +10,7 @@ import {
   fetchMap,
   fetchState,
   sendGoal,
+  setBaseDock,
   subscribeEvents,
   updateUserPose,
   uploadCustomMap,
@@ -233,6 +234,19 @@ export function App() {
     dispatchGoal(draftPin, pinLabel);
   }, [draftPin, pinLabel, dispatchGoal]);
 
+  const handleSetBaseFromPin = useCallback(async () => {
+    if (!draftPin) return;
+    const res = await setBaseDock({
+      x: draftPin.x,
+      y: draftPin.y,
+      yaw: draftPin.yaw,
+      name: 'Base Dock',
+    });
+    setState(res.state);
+    setDraftPin(null);
+    showToast(`Base Dock set to (${res.dock.x.toFixed(2)}m, ${res.dock.y.toFixed(2)}m)`);
+  }, [draftPin, showToast]);
+
   const handleSendToDock = useCallback(() => {
     const isRos = map?.coordinateFrame === 'ros';
     const dock = state?.waypoints.find((w) => w.category === 'dock') ?? {
@@ -317,6 +331,7 @@ export function App() {
             onPinLabelChange={setPinLabel}
             onSummonKenny={handleSummonKenny}
             onSendGoal={handleSendDraftGoal}
+            onSetBase={handleSetBaseFromPin}
             onSendToDock={handleSendToDock}
             onCancelGoal={handleCancelGoal}
             onTargetWaypoint={handleTargetWaypoint}

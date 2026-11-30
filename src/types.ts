@@ -36,6 +36,7 @@ export interface WallSegment {
   y1: number;
   x2: number;
   y2: number;
+  kind?: 'wall' | 'frontier';
   thickness?: number;
 }
 

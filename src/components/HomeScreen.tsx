@@ -14,6 +14,7 @@ interface HomeScreenProps {
   onPinLabelChange: (label: string) => void;
   onSummonKenny: () => void;
   onSendGoal: () => void;
+  onSetBase: () => void;
   onSendToDock: () => void;
   onCancelGoal: () => void;
   onTargetWaypoint: (wp: Waypoint) => void;
@@ -43,6 +44,7 @@ export function HomeScreen({
   onPinLabelChange,
   onSummonKenny,
   onSendGoal,
+  onSetBase,
   onSendToDock,
   onCancelGoal,
   onTargetWaypoint,
@@ -387,22 +389,40 @@ export function HomeScreen({
               );
             })}
 
-            {/* Crisp Architectural Wall Segments (Room-Like Vectorized Walls) */}
+            {/* Crisp Architectural Wall Segments (thick solid = LiDAR wall return, thin dashed = open/no return) */}
             {map?.wallSegments && map.wallSegments.length > 0 && (
               <g>
-                {map.wallSegments.map((seg, idx) => (
-                  <line
-                    key={`wseg-${idx}`}
-                    x1={toSvgX(seg.x1)}
-                    y1={toSvgY(seg.y1)}
-                    x2={toSvgX(seg.x2)}
-                    y2={toSvgY(seg.y2)}
-                    stroke="#006c49"
-                    strokeOpacity="0.92"
-                    strokeWidth={Math.max(3.2, Math.min(7, (seg.thickness ?? 0.14) * scale))}
-                    strokeLinecap="round"
-                  />
-                ))}
+                {map.wallSegments
+                  .filter((seg) => seg.kind === 'frontier')
+                  .map((seg, idx) => (
+                    <line
+                      key={`wfront-${idx}`}
+                      x1={toSvgX(seg.x1)}
+                      y1={toSvgY(seg.y1)}
+                      x2={toSvgX(seg.x2)}
+                      y2={toSvgY(seg.y2)}
+                      stroke="#7aa595"
+                      strokeOpacity="0.7"
+                      strokeWidth="1.2"
+                      strokeDasharray="4 3"
+                      strokeLinecap="round"
+                    />
+                  ))}
+                {map.wallSegments
+                  .filter((seg) => seg.kind !== 'frontier')
+                  .map((seg, idx) => (
+                    <line
+                      key={`wseg-${idx}`}
+                      x1={toSvgX(seg.x1)}
+                      y1={toSvgY(seg.y1)}
+                      x2={toSvgX(seg.x2)}
+                      y2={toSvgY(seg.y2)}
+                      stroke="#006c49"
+                      strokeOpacity="0.96"
+                      strokeWidth={Math.max(4.5, Math.min(8, (seg.thickness ?? 0.16) * scale))}
+                      strokeLinecap="round"
+                    />
+                  ))}
               </g>
             )}
 
@@ -672,6 +692,15 @@ export function HomeScreen({
                 ({draftPin.x.toFixed(1)}, {draftPin.y.toFixed(1)}m)
               </span>
             </div>
+            <button
+              type="button"
+              onClick={onSetBase}
+              title="Move Base Dock to this pin"
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-amber-100 text-amber-900 hover:bg-amber-200 text-[11px] font-bold shrink-0 active:scale-95 transition-all cursor-pointer"
+            >
+              <span className="material-symbols-outlined text-[14px]">home_pin</span>
+              <span>Set Base</span>
+            </button>
             <button
               type="button"
               onClick={onClearPin}

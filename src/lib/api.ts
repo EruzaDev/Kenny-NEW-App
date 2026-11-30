@@ -204,6 +204,49 @@ export async function updateUserPose(pose: { x: number; y: number; yaw?: number 
   }
 }
 
+export async function setBaseDock(payload: {
+  x: number;
+  y: number;
+  yaw?: number;
+  name?: string;
+}): Promise<{ ok: boolean; dock: Waypoint; state: KennyState; offline: boolean }> {
+  const dockPayload = {
+    x: Number(payload.x.toFixed(2)),
+    y: Number(payload.y.toFixed(2)),
+    yaw: Number((payload.yaw ?? 0).toFixed(3)),
+    name: payload.name || 'Base Dock',
+  };
+  try {
+    const res = await fetchWithTimeout(`${getApiBase()}/dock`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(dockPayload),
+    });
+    if (!res.ok) throw new Error('Failed to update Base Dock');
+    const data = (await res.json()) as { ok: boolean; dock: Waypoint; state: KennyState };
+    saveCachedState(data.state);
+    return { ...data, offline: false };
+  } catch {
+    const current = loadCachedState();
+    const dock: Waypoint = {
+      id: 'wp-dock',
+      name: dockPayload.name,
+      x: dockPayload.x,
+      y: dockPayload.y,
+      yaw: dockPayload.yaw,
+      category: 'dock',
+    };
+    const others = current.waypoints.filter((w) => w.category !== 'dock' && w.id !== 'wp-dock');
+    const nextState: KennyState = {
+      ...current,
+      waypoints: [dock, ...others],
+      lastUpdatedAt: new Date().toISOString(),
+    };
+    saveCachedState(nextState);
+    return { ok: true, dock, state: nextState, offline: true };
+  }
+}
+
 export async function createWaypoint(payload: {
   name: string;
   x: number;
