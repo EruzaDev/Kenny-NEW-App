@@ -13,7 +13,6 @@ import {
   sendGoal,
   setBaseDock,
   subscribeEvents,
-  updateUserPose,
   uploadCustomMap,
 } from './lib/api';
 import { loadCachedMap, loadCachedState, saveCachedState } from './lib/offlineStore';
@@ -271,13 +270,6 @@ export function App() {
     setPinLabel('Pinpoint Goal');
   }, []);
 
-  const handleSummonKenny = useCallback(() => {
-    if (!state) return;
-    const pose: Pose2D = { ...state.userPose };
-    updateUserPose(pose).catch(() => {});
-    dispatchGoal(pose, 'My Location');
-  }, [state, dispatchGoal]);
-
   const handleSendDraftGoal = useCallback(() => {
     if (!draftPin) return;
     dispatchGoal(draftPin, pinLabel);
@@ -382,7 +374,6 @@ export function App() {
             onPlacePin={handlePlacePin}
             onClearPin={() => setDraftPin(null)}
             onPinLabelChange={setPinLabel}
-            onSummonKenny={handleSummonKenny}
             onSendGoal={handleSendDraftGoal}
             onSetBase={handleSetBaseFromPin}
             onSendToDock={handleSendToDock}
