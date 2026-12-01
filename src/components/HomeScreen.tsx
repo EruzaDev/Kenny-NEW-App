@@ -22,6 +22,8 @@ interface HomeScreenProps {
   onCancelGoal: () => void;
   onTargetWaypoint: (wp: Waypoint) => void;
   onResync: () => void;
+  resettingMap?: boolean;
+  onResetMap?: () => void;
   findingHardware?: boolean;
   onFindMissingHardware?: (missingItems: string[], missingCodes: string[]) => void;
 }
@@ -55,6 +57,8 @@ export function HomeScreen({
   onCancelGoal,
   onTargetWaypoint,
   onResync,
+  resettingMap = false,
+  onResetMap,
   findingHardware = false,
   onFindMissingHardware,
 }: HomeScreenProps) {
@@ -62,6 +66,13 @@ export function HomeScreen({
   const [view, setView] = useState<ViewTransform>({ scale: 1, x: 0, y: 0 });
   const [isDragging, setIsDragging] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [confirmResetMap, setConfirmResetMap] = useState(false);
+
+  useEffect(() => {
+    if (!confirmResetMap) return;
+    const timer = window.setTimeout(() => setConfirmResetMap(false), 4000);
+    return () => window.clearTimeout(timer);
+  }, [confirmResetMap]);
 
   const pointersRef = useRef<Map<number, { clientX: number; clientY: number }>>(new Map());
   const dragStateRef = useRef<{
@@ -1050,6 +1061,33 @@ export function HomeScreen({
             >
               <span className="material-symbols-outlined text-[18px]">restart_alt</span>
             </button>
+            {onResetMap && (
+              <button
+                type="button"
+                disabled={resettingMap}
+                onClick={() => {
+                  if (!confirmResetMap) {
+                    setConfirmResetMap(true);
+                    return;
+                  }
+                  setConfirmResetMap(false);
+                  resetView();
+                  onResetMap();
+                }}
+                title={confirmResetMap ? 'Tap again to confirm map reset' : 'Reset SLAM Map'}
+                aria-label={confirmResetMap ? 'Confirm reset SLAM map' : 'Reset SLAM map'}
+                className={
+                  confirmResetMap
+                    ? 'px-2.5 h-8 rounded-full bg-error text-on-error shadow-sm flex items-center gap-1 text-[10px] font-bold active:scale-95 transition-all cursor-pointer disabled:opacity-60'
+                    : 'w-8 h-8 rounded-full bg-surface-container-lowest/90 backdrop-blur shadow-sm flex items-center justify-center text-error active:scale-95 transition-transform hover:bg-error-container/60 cursor-pointer disabled:opacity-60'
+                }
+              >
+                <span className="material-symbols-outlined text-[17px]">
+                  {resettingMap ? 'hourglass_top' : 'delete_sweep'}
+                </span>
+                {confirmResetMap && <span>Reset Map?</span>}
+              </button>
+            )}
           </div>
         </div>
 

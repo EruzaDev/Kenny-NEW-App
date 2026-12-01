@@ -602,6 +602,84 @@ export async function requestFindMissingHardware(payload: {
   }
 }
 
+export async function resetMap(): Promise<{
+  ok: boolean;
+  dispatchedToRobot: boolean;
+  map: SavedMap;
+  state: KennyState;
+  message: string;
+  offline: boolean;
+}> {
+  try {
+    const res = await fetchApi('/map/reset', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({}),
+    });
+    if (!res.ok) throw new Error('Failed to reset map');
+    const data = (await res.json()) as {
+      ok: boolean;
+      dispatchedToRobot?: boolean;
+      map: SavedMap;
+      state: KennyState;
+      message?: string;
+    };
+    rememberLanUrls(data.state?.lanUrls);
+    saveCachedMap(data.map);
+    saveCachedState(data.state);
+    return {
+      ok: Boolean(data.ok),
+      dispatchedToRobot: Boolean(data.dispatchedToRobot),
+      map: data.map,
+      state: data.state,
+      message: data.message || 'Map reset — rebuilding from live LiDAR',
+      offline: false,
+    };
+  } catch {
+    const now = new Date().toISOString();
+    const blankMap: SavedMap = {
+      id: `kenny-slam-reset-${Date.now()}`,
+      name: 'Kenny SLAM Map',
+      resolution: 0.05,
+      widthMeters: 10,
+      heightMeters: 10,
+      origin: [-5, -5, 0],
+      coordinateFrame: 'ros',
+      imageDataUrl: null,
+      rooms: [],
+      walls: [],
+      wallSegments: [],
+      obstacles: [],
+      updatedAt: now,
+    };
+    const current = loadCachedState();
+    const nextState: KennyState = {
+      ...current,
+      activeGoal: null,
+      plannedPath: [],
+      walkingPeople: [],
+      roaming: false,
+      roamPausedForRequest: false,
+      status: 'idle',
+      navState: 'IDLE',
+      navDetail: 'Map cleared locally (offline)',
+      remainingMeters: 0,
+      progress: 0,
+      lastUpdatedAt: now,
+    };
+    saveCachedMap(blankMap);
+    saveCachedState(nextState);
+    return {
+      ok: true,
+      dispatchedToRobot: false,
+      map: blankMap,
+      state: nextState,
+      message: 'Map cleared locally (offline)',
+      offline: true,
+    };
+  }
+}
+
 export async function updateUserPose(pose: { x: number; y: number; yaw?: number }) {
   const fullPose = { x: pose.x, y: pose.y, yaw: pose.yaw ?? 0 };
   updateOfflineUserPose(loadCachedState(), fullPose);

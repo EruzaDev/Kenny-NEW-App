@@ -12,6 +12,7 @@ import {
   fetchState,
   getActiveConnectionMode,
   requestFindMissingHardware,
+  resetMap,
   sendGoal,
   setBaseDock,
   setRoamingMode,
@@ -39,6 +40,7 @@ export function App() {
   const [syncing, setSyncing] = useState(false);
   const [sending, setSending] = useState(false);
   const [findingHardware, setFindingHardware] = useState(false);
+  const [resettingMap, setResettingMap] = useState(false);
   const [draftPin, setDraftPin] = useState<Pose2D | null>(null);
   const [pinLabel, setPinLabel] = useState('Pinpoint Goal');
   const [streamVersion, setStreamVersion] = useState(0);
@@ -390,6 +392,20 @@ export function App() {
     }
   }, [state?.roaming, showToast]);
 
+  const handleResetMap = useCallback(async () => {
+    setResettingMap(true);
+    try {
+      const res = await resetMap();
+      setMap(res.map);
+      setState(res.state);
+      setDraftPin(null);
+      setApiConnected(!res.offline);
+      showToast(res.message || 'Map reset — rebuilding from live LiDAR');
+    } finally {
+      setResettingMap(false);
+    }
+  }, [showToast]);
+
   const handleFindMissingHardware = useCallback(
     async (missingItems: string[], missingCodes: string[]) => {
       setFindingHardware(true);
@@ -484,6 +500,8 @@ export function App() {
             onCancelGoal={handleCancelGoal}
             onTargetWaypoint={handleTargetWaypoint}
             onResync={loadInitial}
+            resettingMap={resettingMap}
+            onResetMap={handleResetMap}
             findingHardware={findingHardware}
             onFindMissingHardware={handleFindMissingHardware}
           />
