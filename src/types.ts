@@ -98,10 +98,24 @@ export interface HardwareRecoveryState {
   updatedAt: string;
 }
 
+export interface WalkingPerson {
+  id: string;
+  x: number; // meters in map frame
+  y: number; // meters in map frame
+  vx: number; // m/s
+  vy: number; // m/s
+  speed: number; // m/s
+  distance: number; // meters from Kenny
+  width?: number; // cluster width in meters
+  confidence?: number;
+}
+
 export interface KennyState {
   robotName: string;
   online: boolean;
   robotConnected?: boolean;
+  connectionMode?: 'cloud' | 'lan';
+  lanUrls?: string[];
   armed?: boolean;
   roaming?: boolean;
   roamPausedForRequest?: boolean;
@@ -111,6 +125,7 @@ export interface KennyState {
   sensorHealth?: Record<string, boolean | string>;
   hardwareFault?: string | null;
   hardwareRecovery?: HardwareRecoveryState | null;
+  walkingPeople?: WalkingPerson[];
   battery: number;
   status: 'idle' | 'navigating' | 'reached' | 'canceled';
   pose: Pose2D;

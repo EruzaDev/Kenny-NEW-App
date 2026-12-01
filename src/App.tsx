@@ -10,12 +10,14 @@ import {
   fetchHealth,
   fetchMap,
   fetchState,
+  getActiveConnectionMode,
   requestFindMissingHardware,
   sendGoal,
   setBaseDock,
   setRoamingMode,
   subscribeEvents,
   uploadCustomMap,
+  type ActiveConnectionMode,
 } from './lib/api';
 import { buildOfflineGoal, loadCachedMap, loadCachedState, saveCachedState } from './lib/offlineStore';
 import type { KennyState, Pose2D, SavedMap, Waypoint } from './types';
@@ -32,6 +34,7 @@ export function App() {
   );
   const [apiConnected, setApiConnected] = useState(false);
   const [robotConnected, setRobotConnected] = useState<boolean>(false);
+  const [connectionMode, setConnectionMode] = useState<ActiveConnectionMode>('offline');
   const [checkingStatus, setCheckingStatus] = useState<boolean>(true);
   const [syncing, setSyncing] = useState(false);
   const [sending, setSending] = useState(false);
@@ -44,8 +47,9 @@ export function App() {
 
   const toastTimerRef = useRef<number | null>(null);
   const lastMapIdRef = useRef<string | null>(map?.id ?? null);
+  const lastActiveUrlRef = useRef<string | null>(null);
 
-  const connected = networkOnline && apiConnected;
+  const connected = connectionMode === 'lan' ? apiConnected : networkOnline && apiConnected;
   const kennyOnline = connected && robotConnected;
 
   const showToast = useCallback((msg: string) => {
@@ -57,18 +61,23 @@ export function App() {
   const checkKennyStatus = useCallback(async () => {
     const hasInternet = typeof navigator !== 'undefined' ? navigator.onLine : true;
     setNetworkOnline(hasInternet);
-    if (!hasInternet) {
-      setApiConnected(false);
-      setRobotConnected(false);
-      setCheckingStatus(false);
-      return { apiReachable: false, robotConnected: false, robotLastSeenAt: null };
-    }
     const health = await fetchHealth();
     setApiConnected(health.apiReachable);
     setRobotConnected(health.apiReachable && health.robotConnected);
+    setConnectionMode(health.connectionMode);
     setCheckingStatus(false);
+    if (health.activeUrl && health.activeUrl !== lastActiveUrlRef.current) {
+      const prevUrl = lastActiveUrlRef.current;
+      lastActiveUrlRef.current = health.activeUrl;
+      if (prevUrl !== null) {
+        setStreamVersion((v) => v + 1);
+      }
+      if (health.connectionMode === 'lan' && prevUrl !== health.activeUrl) {
+        showToast('Connected directly to KENNY over LAN / Wi-Fi');
+      }
+    }
     return health;
-  }, []);
+  }, [showToast]);
 
   // Track device network online/offline transitions
   useEffect(() => {
@@ -79,9 +88,12 @@ export function App() {
     };
     const onOffline = () => {
       setNetworkOnline(false);
-      setApiConnected(false);
-      setRobotConnected(false);
-      showToast('KENNY is offline — using cached SLAM map');
+      // Immediately probe LAN/hotspot in case Kenny is reachable on local Wi-Fi without internet
+      checkKennyStatus().then((h) => {
+        if (!h.apiReachable) {
+          showToast('No internet or LAN — using cached SLAM map');
+        }
+      });
     };
     window.addEventListener('online', onOnline);
     window.addEventListener('offline', onOffline);
@@ -118,22 +130,26 @@ export function App() {
     };
   }, [checkKennyStatus, streamVersion]);
 
-  // Initial load + Live SSE subscription (gracefully falls back to offline cache)
+  // Initial load + Live SSE subscription (gracefully falls back to LAN or offline cache)
   const loadInitial = useCallback(async () => {
     setSyncing(true);
     try {
-      const [mapRes, stateRes, health] = await Promise.all([
-        fetchMap(),
-        fetchState(),
-        fetchHealth(),
-      ]);
+      const health = await fetchHealth();
+      setConnectionMode(health.connectionMode);
+      if (health.activeUrl) lastActiveUrlRef.current = health.activeUrl;
+      const [mapRes, stateRes] = await Promise.all([fetchMap(), fetchState()]);
       setMap(mapRes.map);
       setState(stateRes.state);
       const hasInternet = typeof navigator !== 'undefined' ? navigator.onLine : true;
       setNetworkOnline(hasInternet);
-      const isOnline = hasInternet && !mapRes.offline && !stateRes.offline && health.apiReachable;
+      const isOnline =
+        !mapRes.offline &&
+        !stateRes.offline &&
+        health.apiReachable &&
+        (health.connectionMode === 'lan' || hasInternet);
       setApiConnected(isOnline);
       setRobotConnected(isOnline && Boolean(health.robotConnected));
+      setConnectionMode(getActiveConnectionMode());
       setCheckingStatus(false);
     } finally {
       setSyncing(false);
@@ -438,6 +454,7 @@ export function App() {
       <AppHeader
         connected={kennyOnline}
         internetOnline={connected}
+        connectionMode={connectionMode}
         syncing={syncing || checkingStatus}
         onResync={loadInitial}
         onShowLanding={() => {
@@ -453,6 +470,7 @@ export function App() {
             state={state}
             internetOnline={connected}
             kennyOnline={kennyOnline}
+            connectionMode={connectionMode}
             draftPin={draftPin}
             pinLabel={pinLabel}
             sending={sending}
@@ -475,6 +493,7 @@ export function App() {
           <SettingsScreen
             connected={kennyOnline}
             apiConnected={connected}
+            connectionMode={connectionMode}
             map={map}
             onApiBaseChanged={() => setStreamVersion((v) => v + 1)}
             onResync={loadInitial}

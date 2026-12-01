@@ -1,10 +1,23 @@
 import { useRef, useState } from 'react';
-import { getApiBase, getApiToken, setApiBase, setApiToken } from '../lib/api';
+import {
+  getApiBase,
+  getApiToken,
+  getConnectionPreference,
+  getLanApiBase,
+  scanLanForKenny,
+  setApiBase,
+  setApiToken,
+  setConnectionPreference,
+  setLanApiBase,
+  type ActiveConnectionMode,
+  type ConnectionPreference,
+} from '../lib/api';
 import type { SavedMap } from '../types';
 
 interface SettingsScreenProps {
   connected: boolean;
   apiConnected: boolean;
+  connectionMode?: ActiveConnectionMode;
   map: SavedMap | null;
   onApiBaseChanged: () => void;
   onResync: () => void;
@@ -15,6 +28,7 @@ interface SettingsScreenProps {
 export function SettingsScreen({
   connected,
   apiConnected,
+  connectionMode = 'offline',
   map,
   onApiBaseChanged,
   onResync,
@@ -22,6 +36,9 @@ export function SettingsScreen({
   onNotify,
 }: SettingsScreenProps) {
   const [apiUrl, setApiUrl] = useState<string>(() => getApiBase());
+  const [lanUrl, setLanUrl] = useState<string>(() => getLanApiBase());
+  const [connPref, setConnPref] = useState<ConnectionPreference>(() => getConnectionPreference());
+  const [scanningLan, setScanningLan] = useState(false);
   const [authToken, setAuthToken] = useState<string>(() => getApiToken());
   const [showToken, setShowToken] = useState(false);
 
@@ -29,9 +46,42 @@ export function SettingsScreen({
 
   const handleSaveApiUrl = () => {
     setApiBase(apiUrl);
+    setLanApiBase(lanUrl);
+    setLanUrl(getLanApiBase());
     setApiToken(authToken);
     onApiBaseChanged();
-    onNotify('API endpoint & token saved');
+    onNotify('API & LAN settings saved');
+  };
+
+  const handleChangeConnPref = (pref: ConnectionPreference) => {
+    setConnPref(pref);
+    setConnectionPreference(pref);
+    onApiBaseChanged();
+    onResync();
+    onNotify(
+      pref === 'lan'
+        ? 'Switched to Direct LAN / Hotspot mode'
+        : pref === 'cloud'
+          ? 'Switched to Cloud API mode'
+          : 'Auto mode (Cloud with automatic LAN fallback)'
+    );
+  };
+
+  const handleScanLan = async () => {
+    setScanningLan(true);
+    try {
+      const found = await scanLanForKenny(lanUrl);
+      if (found) {
+        setLanUrl(found);
+        onApiBaseChanged();
+        onResync();
+        onNotify(`Connected to KENNY over LAN (${found})`);
+      } else {
+        onNotify('KENNY not found on LAN — check Wi-Fi/hotspot or enter Pi5 IP');
+      }
+    } finally {
+      setScanningLan(false);
+    }
   };
 
   const handleCopy = (value: string, label: string) => {
@@ -90,15 +140,27 @@ export function SettingsScreen({
         {/* Internet + Robot Presence Indicators */}
         <div className="grid grid-cols-2 gap-2">
           <div className="bg-surface-container-low rounded-lg py-2 px-3 flex items-center justify-between">
-            <span className="text-[11px] font-semibold text-on-surface-variant">Internet</span>
+            <span className="text-[11px] font-semibold text-on-surface-variant">Transport</span>
             <span className="inline-flex items-center gap-1.5 text-[11px] font-bold">
               <span
                 className={`w-2 h-2 rounded-full ${
-                  apiConnected ? 'bg-primary' : 'bg-error'
+                  connectionMode === 'lan'
+                    ? 'bg-sky-600 animate-pulse'
+                    : apiConnected
+                      ? 'bg-primary'
+                      : 'bg-error'
                 }`}
               />
-              <span className={apiConnected ? 'text-primary' : 'text-error'}>
-                {apiConnected ? 'Online' : 'Offline'}
+              <span
+                className={
+                  connectionMode === 'lan'
+                    ? 'text-sky-700'
+                    : apiConnected
+                      ? 'text-primary'
+                      : 'text-error'
+                }
+              >
+                {connectionMode === 'lan' ? 'Direct LAN' : apiConnected ? 'Cloud' : 'Offline'}
               </span>
             </span>
           </div>
@@ -115,6 +177,65 @@ export function SettingsScreen({
               </span>
             </span>
           </div>
+        </div>
+
+        {/* Connection Mode Selector (Auto / LAN / Cloud) */}
+        <div className="flex flex-col gap-1.5">
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] font-semibold text-on-surface-variant">
+              Connection Mode (Wi-Fi / Hotspot LAN)
+            </span>
+            <button
+              type="button"
+              disabled={scanningLan}
+              onClick={handleScanLan}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-sky-100 text-sky-900 hover:bg-sky-200/80 text-[11px] font-bold active:scale-95 transition-all disabled:opacity-60 cursor-pointer"
+            >
+              <span className="material-symbols-outlined text-[14px]">wifi_find</span>
+              <span>{scanningLan ? 'Scanning…' : 'Find on LAN'}</span>
+            </button>
+          </div>
+          <div className="grid grid-cols-3 gap-1.5 bg-surface-container-low p-1 rounded-xl">
+            {(['auto', 'lan', 'cloud'] as const).map((mode) => (
+              <button
+                key={mode}
+                type="button"
+                onClick={() => handleChangeConnPref(mode)}
+                className={`py-1.5 rounded-lg text-[11px] font-bold uppercase tracking-wide transition-all cursor-pointer ${
+                  connPref === mode
+                    ? 'bg-primary text-on-primary shadow-sm'
+                    : 'text-on-surface-variant hover:bg-surface-container'
+                }`}
+              >
+                {mode === 'auto' ? 'Auto' : mode === 'lan' ? 'LAN Only' : 'Cloud'}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {/* Direct LAN / Hotspot Pi5 URL Field */}
+        <div className="flex items-center bg-surface-container-low rounded-lg px-3 py-2 gap-2">
+          <span className="material-symbols-outlined text-sky-600 text-[18px]">router</span>
+          <input
+            type="text"
+            value={lanUrl}
+            onChange={(e) => setLanUrl(e.target.value)}
+            onBlur={handleSaveApiUrl}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') handleSaveApiUrl();
+            }}
+            aria-label="Direct LAN Pi5 URL"
+            placeholder="http://kenny.local:3001/api or 192.168.x.x"
+            className="bg-transparent font-mono text-[13px] text-on-surface w-full focus:outline-none truncate"
+          />
+          <button
+            type="button"
+            onClick={handleSaveApiUrl}
+            title="Apply LAN URL"
+            className="px-2 py-0.5 rounded-full bg-sky-100 text-sky-900 text-[11px] font-bold hover:bg-sky-200 cursor-pointer shrink-0"
+          >
+            Save
+          </button>
         </div>
 
         {/* Base Robot API URL Field */}

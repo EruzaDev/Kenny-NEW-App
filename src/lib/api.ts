@@ -11,7 +11,46 @@ import {
 } from './offlineStore';
 
 const REQUEST_TIMEOUT_MS = 12000;
+const LAN_PROBE_TIMEOUT_MS = 2200;
+const CLOUD_HEALTH_TIMEOUT_MS = 4000;
 const DEFAULT_API_BASE = 'https://kenny-new-api.onrender.com/api';
+const DEFAULT_LAN_API_BASE = 'http://kenny.local:3001/api';
+
+const DEFAULT_LAN_CANDIDATES = [
+  'http://kenny.local:3001/api',
+  'http://raspberrypi.local:3001/api',
+  'http://192.168.4.1:3001/api',
+  'http://10.42.0.1:3001/api',
+  'http://192.168.43.1:3001/api',
+  'http://172.20.10.2:3001/api',
+];
+
+export type ConnectionPreference = 'auto' | 'lan' | 'cloud';
+export type ActiveConnectionMode = 'cloud' | 'lan' | 'offline';
+
+let activeConnectionMode: ActiveConnectionMode = 'offline';
+let activeLanBase: string | null = null;
+
+export function normalizeLanApiUrl(raw: string): string {
+  let cleaned = raw.trim().replace(/\/+$/, '');
+  if (!cleaned) return '';
+  if (!/^https?:\/\//i.test(cleaned)) {
+    cleaned = `http://${cleaned}`;
+  }
+  try {
+    const u = new URL(cleaned);
+    if (!u.port && !cleaned.endsWith('/api')) {
+      u.port = '3001';
+    }
+    const path = u.pathname.replace(/\/+$/, '');
+    if (!path || path === '/') {
+      u.pathname = '/api';
+    }
+    return u.toString().replace(/\/+$/, '');
+  } catch {
+    return cleaned.endsWith('/api') ? cleaned : `${cleaned}/api`;
+  }
+}
 
 export function getApiBase(): string {
   const custom = localStorage.getItem('kenny_api_base');
@@ -28,6 +67,85 @@ export function setApiBase(url: string) {
   } else {
     localStorage.setItem('kenny_api_base', cleaned);
   }
+}
+
+export function getLanApiBase(): string {
+  const custom = localStorage.getItem('kenny_lan_api_base');
+  if (custom && custom.trim()) {
+    return normalizeLanApiUrl(custom);
+  }
+  return DEFAULT_LAN_API_BASE;
+}
+
+export function setLanApiBase(url: string) {
+  const cleaned = normalizeLanApiUrl(url);
+  if (!cleaned || cleaned === DEFAULT_LAN_API_BASE) {
+    localStorage.removeItem('kenny_lan_api_base');
+  } else {
+    localStorage.setItem('kenny_lan_api_base', cleaned);
+  }
+  activeLanBase = cleaned || DEFAULT_LAN_API_BASE;
+}
+
+export function getConnectionPreference(): ConnectionPreference {
+  const pref = localStorage.getItem('kenny_connection_pref');
+  if (pref === 'lan' || pref === 'cloud' || pref === 'auto') return pref;
+  return 'auto';
+}
+
+export function setConnectionPreference(pref: ConnectionPreference) {
+  localStorage.setItem('kenny_connection_pref', pref);
+  if (pref === 'lan') {
+    activeConnectionMode = 'lan';
+    activeLanBase = getLanApiBase();
+  } else if (pref === 'cloud') {
+    activeConnectionMode = 'cloud';
+  }
+}
+
+export function getActiveConnectionMode(): ActiveConnectionMode {
+  return activeConnectionMode;
+}
+
+export function getActiveApiBase(): string {
+  const pref = getConnectionPreference();
+  if (pref === 'lan') return activeLanBase || getLanApiBase();
+  if (pref === 'cloud') return getApiBase();
+  if (activeConnectionMode === 'lan') return activeLanBase || getLanApiBase();
+  return getApiBase();
+}
+
+export function rememberLanUrls(urls?: string[]) {
+  if (!Array.isArray(urls) || urls.length === 0) return;
+  const cleaned = urls.map((u) => normalizeLanApiUrl(u)).filter(Boolean);
+  if (cleaned.length === 0) return;
+  try {
+    localStorage.setItem('kenny_known_lan_urls', JSON.stringify(cleaned.slice(0, 8)));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function getLanCandidateUrls(): string[] {
+  const list: string[] = [];
+  const add = (u?: string | null) => {
+    if (!u) return;
+    const norm = normalizeLanApiUrl(u);
+    if (norm && !list.includes(norm)) list.push(norm);
+  };
+  add(activeLanBase);
+  add(getLanApiBase());
+  try {
+    const raw = localStorage.getItem('kenny_known_lan_urls');
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) parsed.forEach((u) => add(String(u)));
+    }
+  } catch {
+    // ignore
+  }
+  DEFAULT_LAN_CANDIDATES.forEach((u) => add(u));
+  return list;
 }
 
 export function getApiToken(): string {
@@ -67,9 +185,6 @@ async function fetchWithTimeout(
   init?: RequestInit,
   timeoutMs = REQUEST_TIMEOUT_MS
 ): Promise<Response> {
-  if (typeof navigator !== 'undefined' && !navigator.onLine) {
-    throw new Error('Device is offline');
-  }
   const controller = new AbortController();
   const timer = window.setTimeout(() => controller.abort(), timeoutMs);
   try {
@@ -80,43 +195,216 @@ async function fetchWithTimeout(
   }
 }
 
+async function fetchApi(
+  path: string,
+  init?: RequestInit,
+  timeoutMs = REQUEST_TIMEOUT_MS
+): Promise<Response> {
+  const primary = getActiveApiBase();
+  try {
+    const res = await fetchWithTimeout(`${primary}${path}`, init, timeoutMs);
+    if (res.ok) return res;
+    throw new Error(`HTTP ${res.status}`);
+  } catch (err) {
+    // In Auto mode, if Cloud fails (e.g. internet dropped), immediately try LAN fallback
+    if (getConnectionPreference() === 'auto' && primary === getApiBase()) {
+      const lanFound = await scanLanForKenny();
+      if (lanFound) {
+        return fetchWithTimeout(`${lanFound}${path}`, init, Math.min(timeoutMs, 5000));
+      }
+    }
+    throw err;
+  }
+}
+
 export interface KennyHealthStatus {
   apiReachable: boolean;
   robotConnected: boolean;
   robotLastSeenAt: string | null;
+  connectionMode: ActiveConnectionMode;
+  activeUrl: string | null;
 }
 
-export async function fetchHealth(): Promise<KennyHealthStatus> {
-  if (typeof navigator !== 'undefined' && !navigator.onLine) {
-    return { apiReachable: false, robotConnected: false, robotLastSeenAt: null };
-  }
+async function probeEndpointHealth(
+  baseUrl: string,
+  timeoutMs: number
+): Promise<{
+  ok: boolean;
+  robotConnected: boolean;
+  robotLastSeenAt: string | null;
+  lanUrls?: string[];
+} | null> {
   try {
     const res = await fetchWithTimeout(
-      `${getApiBase()}/health?t=${Date.now()}`,
+      `${baseUrl}/health?t=${Date.now()}`,
       { cache: 'no-store' },
-      6000
+      timeoutMs
     );
-    if (!res.ok) {
-      return { apiReachable: false, robotConnected: false, robotLastSeenAt: null };
-    }
+    if (!res.ok) return null;
     const data = (await res.json()) as {
       ok?: boolean;
       robotConnected?: boolean;
       robotLastSeenAt?: string | null;
+      lanUrls?: string[];
     };
+    if (Array.isArray(data.lanUrls)) {
+      rememberLanUrls(data.lanUrls);
+    }
     return {
-      apiReachable: Boolean(data.ok ?? true),
+      ok: Boolean(data.ok ?? true),
       robotConnected: Boolean(data.robotConnected),
       robotLastSeenAt: data.robotLastSeenAt ?? null,
+      lanUrls: data.lanUrls,
     };
   } catch {
-    return { apiReachable: false, robotConnected: false, robotLastSeenAt: null };
+    return null;
   }
+}
+
+export async function scanLanForKenny(extraUrl?: string): Promise<string | null> {
+  const candidates = getLanCandidateUrls();
+  if (extraUrl) {
+    const norm = normalizeLanApiUrl(extraUrl);
+    if (norm && !candidates.includes(norm)) candidates.unshift(norm);
+  }
+  const results = await Promise.all(
+    candidates.map(async (url) => {
+      const h = await probeEndpointHealth(url, LAN_PROBE_TIMEOUT_MS);
+      return h && h.ok ? url : null;
+    })
+  );
+  const found = results.find((u): u is string => Boolean(u)) ?? null;
+  if (found) {
+    activeLanBase = found;
+    activeConnectionMode = 'lan';
+    setLanApiBase(found);
+  }
+  return found;
+}
+
+export async function fetchHealth(): Promise<KennyHealthStatus> {
+  const pref = getConnectionPreference();
+
+  if (pref === 'lan') {
+    const lanUrl = activeLanBase || getLanApiBase();
+    const h = await probeEndpointHealth(lanUrl, LAN_PROBE_TIMEOUT_MS);
+    if (h && h.ok) {
+      activeLanBase = lanUrl;
+      activeConnectionMode = 'lan';
+      return {
+        apiReachable: true,
+        robotConnected: h.robotConnected,
+        robotLastSeenAt: h.robotLastSeenAt,
+        connectionMode: 'lan',
+        activeUrl: lanUrl,
+      };
+    }
+    const scanned = await scanLanForKenny();
+    if (scanned) {
+      return {
+        apiReachable: true,
+        robotConnected: true,
+        robotLastSeenAt: new Date().toISOString(),
+        connectionMode: 'lan',
+        activeUrl: scanned,
+      };
+    }
+    activeConnectionMode = 'offline';
+    return {
+      apiReachable: false,
+      robotConnected: false,
+      robotLastSeenAt: null,
+      connectionMode: 'offline',
+      activeUrl: null,
+    };
+  }
+
+  if (pref === 'cloud') {
+    const cloudUrl = getApiBase();
+    const h = await probeEndpointHealth(cloudUrl, CLOUD_HEALTH_TIMEOUT_MS);
+    if (h && h.ok) {
+      activeConnectionMode = 'cloud';
+      return {
+        apiReachable: true,
+        robotConnected: h.robotConnected,
+        robotLastSeenAt: h.robotLastSeenAt,
+        connectionMode: 'cloud',
+        activeUrl: cloudUrl,
+      };
+    }
+    activeConnectionMode = 'offline';
+    return {
+      apiReachable: false,
+      robotConnected: false,
+      robotLastSeenAt: null,
+      connectionMode: 'offline',
+      activeUrl: null,
+    };
+  }
+
+  // Auto mode: if already on LAN, verify LAN first; otherwise try Cloud then auto-fallback to LAN
+  if (activeConnectionMode === 'lan' && activeLanBase) {
+    const lanH = await probeEndpointHealth(activeLanBase, LAN_PROBE_TIMEOUT_MS);
+    if (lanH && lanH.ok) {
+      return {
+        apiReachable: true,
+        robotConnected: lanH.robotConnected,
+        robotLastSeenAt: lanH.robotLastSeenAt,
+        connectionMode: 'lan',
+        activeUrl: activeLanBase,
+      };
+    }
+  }
+
+  const cloudUrl = getApiBase();
+  const cloudH = await probeEndpointHealth(cloudUrl, CLOUD_HEALTH_TIMEOUT_MS);
+  if (cloudH && cloudH.ok && cloudH.robotConnected) {
+    activeConnectionMode = 'cloud';
+    return {
+      apiReachable: true,
+      robotConnected: true,
+      robotLastSeenAt: cloudH.robotLastSeenAt,
+      connectionMode: 'cloud',
+      activeUrl: cloudUrl,
+    };
+  }
+
+  // Cloud unreachable OR robot not connected to cloud -> try direct LAN / hotspot!
+  const lanFound = await scanLanForKenny();
+  if (lanFound) {
+    return {
+      apiReachable: true,
+      robotConnected: true,
+      robotLastSeenAt: new Date().toISOString(),
+      connectionMode: 'lan',
+      activeUrl: lanFound,
+    };
+  }
+
+  if (cloudH && cloudH.ok) {
+    activeConnectionMode = 'cloud';
+    return {
+      apiReachable: true,
+      robotConnected: false,
+      robotLastSeenAt: cloudH.robotLastSeenAt,
+      connectionMode: 'cloud',
+      activeUrl: cloudUrl,
+    };
+  }
+
+  activeConnectionMode = 'offline';
+  return {
+    apiReachable: false,
+    robotConnected: false,
+    robotLastSeenAt: null,
+    connectionMode: 'offline',
+    activeUrl: null,
+  };
 }
 
 export async function fetchMap(): Promise<{ map: SavedMap; offline: boolean }> {
   try {
-    const res = await fetchWithTimeout(`${getApiBase()}/map`);
+    const res = await fetchApi('/map');
     if (!res.ok) throw new Error('Failed to fetch Kenny saved map');
     const data = (await res.json()) as SavedMap;
     saveCachedMap(data);
@@ -134,7 +422,7 @@ export async function uploadCustomMap(payload: {
   imageDataUrl: string | null;
 }): Promise<{ map: SavedMap; offline: boolean }> {
   try {
-    const res = await fetchWithTimeout(`${getApiBase()}/map`, {
+    const res = await fetchApi('/map', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
@@ -165,9 +453,10 @@ export async function uploadCustomMap(payload: {
 
 export async function fetchState(): Promise<{ state: KennyState; offline: boolean }> {
   try {
-    const res = await fetchWithTimeout(`${getApiBase()}/state`);
+    const res = await fetchApi('/state');
     if (!res.ok) throw new Error('Failed to fetch Kenny state');
     const data = (await res.json()) as KennyState;
+    rememberLanUrls(data.lanUrls);
     saveCachedState(data);
     return { state: data, offline: false };
   } catch {
@@ -183,7 +472,7 @@ export async function sendGoal(payload: {
   returnToBase?: boolean;
 }): Promise<{ ok: boolean; goal: NavGoal; state: KennyState; offline: boolean }> {
   try {
-    const res = await fetchWithTimeout(`${getApiBase()}/goal`, {
+    const res = await fetchApi('/goal', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -193,6 +482,7 @@ export async function sendGoal(payload: {
     });
     if (!res.ok) throw new Error('Failed to send goal to Kenny API');
     const data = (await res.json()) as { ok: boolean; goal: NavGoal; state: KennyState };
+    rememberLanUrls(data.state?.lanUrls);
     saveCachedState(data.state);
     return { ...data, offline: false };
   } catch {
@@ -206,9 +496,10 @@ export async function sendGoal(payload: {
 
 export async function cancelGoal(): Promise<{ ok: boolean; state: KennyState; offline: boolean }> {
   try {
-    const res = await fetchWithTimeout(`${getApiBase()}/goal`, { method: 'DELETE' });
+    const res = await fetchApi('/goal', { method: 'DELETE' });
     if (!res.ok) throw new Error('Failed to cancel goal');
     const data = (await res.json()) as { ok: boolean; state: KennyState };
+    rememberLanUrls(data.state?.lanUrls);
     saveCachedState(data.state);
     return { ...data, offline: false };
   } catch {
@@ -232,13 +523,14 @@ export async function setRoamingMode(
   enabled: boolean
 ): Promise<{ ok: boolean; roaming: boolean; state: KennyState; offline: boolean }> {
   try {
-    const res = await fetchWithTimeout(`${getApiBase()}/roam`, {
+    const res = await fetchApi('/roam', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ enabled }),
     });
     if (!res.ok) throw new Error('Failed to toggle roaming mode');
     const data = (await res.json()) as { ok: boolean; roaming: boolean; state: KennyState };
+    rememberLanUrls(data.state?.lanUrls);
     saveCachedState(data.state);
     return { ...data, offline: false };
   } catch {
@@ -276,7 +568,7 @@ export async function requestFindMissingHardware(payload: {
         ? payload.missing.join(', ')
         : 'Hardware';
   try {
-    const res = await fetchWithTimeout(`${getApiBase()}/hardware/find`, {
+    const res = await fetchApi('/hardware/find', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
@@ -288,6 +580,7 @@ export async function requestFindMissingHardware(payload: {
       recovery: HardwareRecoveryState;
       state: KennyState;
     };
+    rememberLanUrls(data.state?.lanUrls);
     saveCachedState(data.state);
     return { ...data, offline: false };
   } catch {
@@ -313,7 +606,7 @@ export async function updateUserPose(pose: { x: number; y: number; yaw?: number 
   const fullPose = { x: pose.x, y: pose.y, yaw: pose.yaw ?? 0 };
   updateOfflineUserPose(loadCachedState(), fullPose);
   try {
-    const res = await fetchWithTimeout(`${getApiBase()}/user-pose`, {
+    const res = await fetchApi('/user-pose', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(fullPose),
@@ -338,7 +631,7 @@ export async function setBaseDock(payload: {
     name: payload.name || 'Base Dock',
   };
   try {
-    const res = await fetchWithTimeout(`${getApiBase()}/dock`, {
+    const res = await fetchApi('/dock', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(dockPayload),
@@ -375,7 +668,7 @@ export async function createWaypoint(payload: {
   yaw: number;
 }): Promise<{ waypoint: Waypoint; state: KennyState; offline: boolean }> {
   try {
-    const res = await fetchWithTimeout(`${getApiBase()}/waypoints`, {
+    const res = await fetchApi('/waypoints', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
@@ -394,7 +687,7 @@ export async function createWaypoint(payload: {
 
 export async function deleteWaypoint(id: string): Promise<{ state: KennyState; offline: boolean }> {
   try {
-    const res = await fetchWithTimeout(`${getApiBase()}/waypoints/${encodeURIComponent(id)}`, {
+    const res = await fetchApi(`/waypoints/${encodeURIComponent(id)}`, {
       method: 'DELETE',
     });
     if (!res.ok) throw new Error('Failed to delete waypoint');
@@ -414,16 +707,12 @@ export function subscribeEvents(handlers: {
   onGoalReached?: (state: KennyState) => void;
   onError?: () => void;
 }): () => void {
-  if (typeof navigator !== 'undefined' && !navigator.onLine) {
-    handlers.onError?.();
-    return () => {};
-  }
-
+  const baseUrl = getActiveApiBase();
   let es: EventSource | null = null;
   try {
     const token = getApiToken();
     const qs = token ? `?token=${encodeURIComponent(token)}` : '';
-    es = new EventSource(`${getApiBase()}/events${qs}`);
+    es = new EventSource(`${baseUrl}/events${qs}`);
   } catch {
     handlers.onError?.();
     return () => {};
@@ -432,6 +721,7 @@ export function subscribeEvents(handlers: {
   es.addEventListener('connected', (e) => {
     try {
       const payload = JSON.parse((e as MessageEvent).data) as { map: SavedMap; state: KennyState };
+      rememberLanUrls(payload.state?.lanUrls);
       saveCachedMap(payload.map);
       saveCachedState(payload.state);
       handlers.onConnected?.(payload);
@@ -443,6 +733,7 @@ export function subscribeEvents(handlers: {
   es.addEventListener('state', (e) => {
     try {
       const s = JSON.parse((e as MessageEvent).data) as KennyState;
+      rememberLanUrls(s.lanUrls);
       saveCachedState(s);
       handlers.onState?.(s);
     } catch {

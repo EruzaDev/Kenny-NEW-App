@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import type { ActiveConnectionMode } from '../lib/api';
 import type { KennyState, Pose2D, SavedMap, Waypoint } from '../types';
 import { KennyRobotAnimation } from './KennyRobotAnimation';
 
@@ -7,6 +8,7 @@ interface HomeScreenProps {
   state: KennyState | null;
   internetOnline: boolean;
   kennyOnline: boolean;
+  connectionMode?: ActiveConnectionMode;
   draftPin: Pose2D | null;
   pinLabel: string;
   sending: boolean;
@@ -39,6 +41,7 @@ export function HomeScreen({
   state,
   internetOnline,
   kennyOnline,
+  connectionMode = 'offline',
   draftPin,
   pinLabel,
   sending,
@@ -422,26 +425,47 @@ export function HomeScreen({
         <div className="flex items-center justify-between gap-2 mb-2.5 z-10 relative shrink-0">
           <span
             className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full shadow-sm shrink-0 ${
-              kennyOnline
-                ? 'bg-primary-fixed/60 text-on-primary-fixed'
-                : 'bg-error-container text-on-error-container'
+              kennyOnline && connectionMode === 'lan'
+                ? 'bg-sky-100 text-sky-900 border border-sky-300/70'
+                : kennyOnline
+                  ? 'bg-primary-fixed/60 text-on-primary-fixed'
+                  : 'bg-error-container text-on-error-container'
             }`}
           >
             <span
               className={`w-2 h-2 rounded-full ${
-                kennyOnline ? 'bg-primary-container animate-pulse' : 'bg-error'
+                kennyOnline && connectionMode === 'lan'
+                  ? 'bg-sky-600 animate-pulse'
+                  : kennyOnline
+                    ? 'bg-primary-container animate-pulse'
+                    : 'bg-error'
               }`}
             />
             <span className="text-[10px] tracking-wide uppercase font-bold">
-              {kennyOnline
-                ? 'KENNY Online • Room Map'
-                : !internetOnline
-                  ? 'Offline • No Internet'
-                  : 'KENNY Offline'}
+              {kennyOnline && connectionMode === 'lan'
+                ? 'KENNY LAN • Direct Wi-Fi'
+                : kennyOnline
+                  ? 'KENNY Online • Room Map'
+                  : !internetOnline
+                    ? 'Offline • No Internet/LAN'
+                    : 'KENNY Offline'}
             </span>
           </span>
 
           <div className="flex items-center gap-1.5 min-w-0">
+            {(state?.walkingPeople?.length ?? 0) > 0 && (
+              <div
+                title="Walking people detected by LiDAR"
+                className="inline-flex items-center gap-1 px-2 py-1 rounded-full bg-orange-100 text-orange-900 border border-orange-300/80 text-[10px] font-bold shadow-sm shrink-0"
+              >
+                <span className="material-symbols-outlined text-[14px] text-orange-600">
+                  directions_walk
+                </span>
+                <span>
+                  {state?.walkingPeople?.length} Walking
+                </span>
+              </div>
+            )}
             <div className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-surface-container text-on-surface-variant text-[11px] shadow-sm min-w-0">
               <span className="material-symbols-outlined text-[15px] text-primary shrink-0">
                 explore
@@ -795,6 +819,67 @@ export function HomeScreen({
                   </text>
                 </g>
               )}
+
+              {/* LiDAR-Detected Walking People (moving clusters in map frame) */}
+              {(state?.walkingPeople ?? []).map((person) => {
+                const px = toSvgX(person.x);
+                const py = toSvgY(person.y);
+                const vxEnd = toSvgX(person.x + person.vx * 0.65);
+                const vyEnd = toSvgY(person.y + person.vy * 0.65);
+                return (
+                  <g key={person.id} className="pointer-events-none">
+                    {/* Velocity direction vector */}
+                    {(Math.abs(person.vx) > 0.05 || Math.abs(person.vy) > 0.05) && (
+                      <line
+                        x1={px}
+                        y1={py}
+                        x2={vxEnd}
+                        y2={vyEnd}
+                        stroke="#ea580c"
+                        strokeWidth="2.2"
+                        strokeLinecap="round"
+                        strokeDasharray="3 2"
+                      />
+                    )}
+                    {/* Pulsing walking-person radar ring */}
+                    <circle
+                      cx={px}
+                      cy={py}
+                      r="13"
+                      fill="#f97316"
+                      fillOpacity="0.22"
+                      className="animate-ping"
+                    />
+                    <circle
+                      cx={px}
+                      cy={py}
+                      r="7.5"
+                      fill="#ea580c"
+                      stroke="#ffffff"
+                      strokeWidth="2"
+                    />
+                    {/* Simple person head/shoulders glyph */}
+                    <circle cx={px} cy={py - 2.2} r="1.8" fill="#ffffff" />
+                    <path
+                      d={`M ${px - 3} ${py + 3.2} Q ${px} ${py + 0.2} ${px + 3} ${py + 3.2}`}
+                      stroke="#ffffff"
+                      strokeWidth="1.5"
+                      strokeLinecap="round"
+                      fill="none"
+                    />
+                    <text
+                      x={px}
+                      y={py - 11}
+                      textAnchor="middle"
+                      fill="#9a3412"
+                      fontSize="7.5"
+                      fontWeight="800"
+                    >
+                      WALK {person.speed.toFixed(1)}m/s
+                    </text>
+                  </g>
+                );
+              })}
 
               {/* LiDAR Dynamic Scan Cone & Pulse Rings centered on KENNY */}
               <g transform={`translate(${rx}, ${ry})`} className="pointer-events-none">
